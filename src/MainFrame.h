@@ -597,8 +597,12 @@ private:
   wxCheckBox *m_playlistsAutoUpdateAllCheck = nullptr;
   void onPlaylistsAutoUpdateAll(wxCommandEvent &event);
 
-   // Флаг: нужно ли восстановить Movies/Series контекст при первом входе
-   bool m_startupRestorePending = false;
+   // Флаги one-shot восстановления контекста Movies/Series при первом
+   // входе на вкладку в текущей сессии. Независимы: вход на Movies не
+   // «съедает» восстановление Series и наоборот. Сбрасываются при
+   // смене плейлиста (см. loadPlaylistChannels).
+   bool m_moviesRestorePending = false;
+   bool m_seriesRestorePending = false;
 
    wxStaticLine *statusLine = nullptr;
 };

@@ -585,16 +585,23 @@ void MainFrame::RestoreLastOpenedPlaylist() {
     EnsureSeriesPanel();
   }
 
+  // Восстанавливаем контекст Movies/Series при первом входе в эту сессию
+  // для КАЖДОЙ панели независимо, а не только для стартовой вкладки.
+  // Семантика «продолжить там, где закрыл» соблюдается даже если сейчас
+  // открыт Channels: restore отработает при первом реальном входе на
+  // вкладку. Панель, не созданная на старте, при клике создаётся в
+  // OnMoviesToggle/OnSeriesToggle → EnsureXPanel, затем флаг отработает.
+  //
+  // pending выставляем ДО SetSelection: событие AUINOTEBOOK_PAGE_CHANGED
+  // в некоторых версиях wx приходит синхронно, и флаг должен быть уже
+  // установлен на этот момент.
+  m_moviesRestorePending = true;
+  m_seriesRestorePending = true;
+
   int targetTab = FallbackToFirstAvailableTab(
       DetermineActiveTabIndex(savedTab, true));
 
   m_notebook->SetSelection(targetTab);
-
-  // Откладываем восстановление Movies/Series контекста
-  // (категории заполняются лениво при первом входе)
-  if (targetTab == m_moviesPageIdx || targetTab == m_seriesPageIdx) {
-    m_startupRestorePending = true;
-  }
 
   SetStatusText(wxString::Format("Playlist loaded: %s",
                                  wxString::FromUTF8(pl->getTitle())), 1);

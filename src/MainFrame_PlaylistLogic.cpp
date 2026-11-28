@@ -200,6 +200,12 @@ void MainFrame::loadPlaylistChannels(const std::vector<Channel> &channels,
       ResetSeriesState();
     m_liveAutoRefreshStarted = false;
     m_liveRefreshing = false;
+
+    // Контекст прошлого плейлиста невалиден для нового: не восстанавливать
+    // last_movies_* / last_series_* (они принадлежат старому плейлисту)
+    // при первом входе на Movies/Series в этой сессии.
+    m_moviesRestorePending = false;
+    m_seriesRestorePending = false;
   }
 
   UpdateMoviesTabVisibility();

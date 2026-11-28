@@ -188,10 +188,23 @@ MainFrame::MainFrame(Application *app)
         m_epgDebounceTimer.Stop();
         m_epgPendingPanel = nullptr;
 
-        int prevSel = m_notebook->GetSelection();
-        int newSel = evt.GetSelection();
+        // GetOldSelection() — предыдущая страница до переключения (стандарт
+        // wxBookCtrlEvent). GetSelection() в момент PAGE_CHANGED у разных
+        // wx-версий может отдавать либо старую, либо новую — для prevSel
+        // использовать только GetOldSelection(), он однозначен.
+        const int prevSel = evt.GetOldSelection();
+        const int newSel = evt.GetSelection();
         LOG_DEBUG("MainFrame: notebook page changed: prevSel=%d, newSel=%d",
                   prevSel, newSel);
+
+        // Сохраняем контекст панели, которую ПОКИДАЕМ. Это гарантирует
+        // семантику «продолжить там, где остановился» даже если затем
+        // пользователь переключится на другую панель и закроет приложение
+        // оттуда. SaveXtreamContext — no-op для не-Movies/не-Series страниц.
+        // saveSettings() не вызываем: см. вызов в SaveStartupContext
+        // (деструктор) — иначе пишем на диск на каждый tab-switch.
+        if (prevSel != wxNOT_FOUND && prevSel != newSel)
+          SaveXtreamContext(prevSel);
 
         evt.Skip();
         HandleActivePageChanged(newSel);
@@ -606,12 +619,12 @@ void MainFrame::RestorePanelState(int pageIndex) {
     std::string mode = cfg->getSetting("favorites_view_mode", "list");
     m_startInGrid = (mode == "grid");
   }
-  else if (pageIndex == m_moviesPageIdx) {
-    RestoreMoviesContext();
-  }
-  else if (pageIndex == m_seriesPageIdx) {
-    RestoreSeriesContext();
-  }
+  // Movies/Series: контекст восстанавливается ОДИН раз за сессию в
+  // HandleMoviesPageChanged / HandleSeriesPageChanged под флагами
+  // m_moviesRestorePending / m_seriesRestorePending. Здесь НЕ вызываем
+  // RestoreXContext(): иначе при каждом возврате на вкладку in-session
+  // состояние (level/mode/sort) перезаписывается значением из конфига,
+  // сохранённым при закрытии. Это и был корневой баг.
 }
 
 void MainFrame::FocusCurrentSearch() {

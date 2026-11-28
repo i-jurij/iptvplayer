@@ -560,9 +560,9 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
   if (!m_moviesPanelCreated)
     return;
 
-  if (m_startupRestorePending) {
+  if (m_moviesRestorePending) {
     RestoreMoviesContext();
-    m_startupRestorePending = false;
+    m_moviesRestorePending = false;
   }
 
   Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
@@ -1282,9 +1282,9 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
   if (!m_seriesPanel)
     return;
 
-  if (m_startupRestorePending) {
+  if (m_seriesRestorePending) {
     RestoreSeriesContext();
-    m_startupRestorePending = false;
+    m_seriesRestorePending = false;
   }
 
   m_seriesPanel->OnActivated();
