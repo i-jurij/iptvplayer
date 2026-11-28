@@ -15,6 +15,7 @@
 #include <wx/timer.h>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 class MainFrame;
@@ -130,6 +131,10 @@ private:
   void RebuildBreadcrumbs();
   void RebuildSeasonsBreadcrumb();
   void RebuildEpisodesBreadcrumb();
+  void AddBreadcrumbSegment(wxBoxSizer *sizer, wxWindow *parent,
+                            const wxString &text,
+                            const std::function<void()> &action);
+  void AddBreadcrumbSeparator(wxBoxSizer *sizer, wxWindow *parent);
   void OnEscapeKey(wxKeyEvent &evt);
   void SetBusy(bool busy);
   void UpdateInfoLabel();
@@ -180,6 +185,9 @@ private:
   // Page 1 — Seasons
   wxPanel *m_seasonsPage = nullptr;
   wxButton *m_seasonsBackBtn = nullptr;
+  wxBitmapButton *m_seasonsBackBmpBtn = nullptr;
+  wxStaticText *m_seasonsHeader = nullptr;
+  wxStaticText *m_seasonsHeaderName = nullptr;
   wxBoxSizer *m_seasonsBreadcrumbSizer = nullptr;
   wxActivityIndicator *m_seasonsActivity = nullptr;
   PosterCards *m_seasonsCards = nullptr;
@@ -187,6 +195,9 @@ private:
   // Page 2 — Episodes
   wxPanel *m_episodesPage = nullptr;
   wxButton *m_episodesBackBtn = nullptr;
+  wxBitmapButton *m_episodesBackBmpBtn = nullptr;
+  wxStaticText *m_episodesHeader = nullptr;
+  wxStaticText *m_episodesHeaderName = nullptr;
   wxBoxSizer *m_episodesBreadcrumbSizer = nullptr;
   wxDataViewListCtrl *m_episodesList = nullptr;
 

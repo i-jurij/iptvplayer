@@ -7,12 +7,14 @@
 #include "PlaylistManager.h"
 #include "Utils_Platform.h"
 #include "Utils_UI.h"
+#include "VP_SvgIcon.h"
 #include "xtream/XtreamApiClient.h"
 #include "xtream/XtreamDatabase.h"
 
 #include <rapidjson/document.h>
 
 #include <wx/button.h>
+#include <wx/bmpbuttn.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -252,25 +254,68 @@ void SeriesPanel::BuildSeasonsPage() {
 
   auto *sizer = new wxBoxSizer(wxVERTICAL);
 
+  // Line 1: header — like on other panels
+  auto *titleSizer = new wxBoxSizer(wxHORIZONTAL);
+
+  m_seasonsHeader = new wxStaticText(m_seasonsPage, wxID_ANY, _U("Series"));
+  {
+    wxFont f = m_seasonsHeader->GetFont();
+    f.SetPointSize(12);
+    f.SetWeight(wxFONTWEIGHT_BOLD);
+    m_seasonsHeader->SetFont(f);
+  }
+  titleSizer->Add(m_seasonsHeader, 0, wxALIGN_CENTER_VERTICAL | wxLEFT,
+                  FromDIP(8));
+
+  m_seasonsHeaderName = new wxStaticText(m_seasonsPage, wxID_ANY, "");
+  {
+    wxFont f = m_seasonsHeaderName->GetFont();
+    f.SetPointSize(f.GetPointSize() - 1);
+    m_seasonsHeaderName->SetFont(f);
+  }
+  titleSizer->Add(m_seasonsHeaderName, 0, wxALIGN_CENTER_VERTICAL | wxLEFT,
+                  FromDIP(8));
+  titleSizer->AddStretchSpacer(1);
+
+  const int headerH =
+      m_mainFrame ? m_mainFrame->GetHeaderRowHeight() : FromDIP(28);
+  titleSizer->SetMinSize(wxSize(-1, headerH));
+  sizer->Add(titleSizer, 0, wxEXPAND | wxTOP, FromDIP(8));
+
+  // Line 2: Back icon + breadcrumb + activity indicator
   auto *header = new wxBoxSizer(wxHORIZONTAL);
 
-  m_seasonsBackBtn =
-      new wxButton(m_seasonsPage, wxID_ANY,
-                   wxString::FromUTF8("\xE2\x86\x90 ") + _U("Back"));
-  m_seasonsBackBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked, this);
-  header->Add(m_seasonsBackBtn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT,
-              FromDIP(8));
+  {
+    wxBitmapBundle icon = LoadSvgIcon("back", this);
+    if (icon.IsOk()) {
+      m_seasonsBackBmpBtn =
+          new wxBitmapButton(m_seasonsPage, wxID_ANY, icon);
+      m_seasonsBackBmpBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked,
+                               this);
+      m_seasonsBackBmpBtn->SetToolTip(_U("Back"));
+      m_seasonsBackBmpBtn->SetMinSize(wxSize(FromDIP(32), FromDIP(32)));
+      header->Add(m_seasonsBackBmpBtn, 0, wxALIGN_CENTER_VERTICAL | wxALL,
+                  FromDIP(5));
+    } else {
+      m_seasonsBackBtn =
+          new wxButton(m_seasonsPage, wxID_ANY,
+                       wxString::FromUTF8("\xE2\x86\x90 ") + _U("Back"));
+      m_seasonsBackBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked, this);
+      header->Add(m_seasonsBackBtn, 0, wxALIGN_CENTER_VERTICAL | wxALL,
+                  FromDIP(5));
+    }
+  }
 
   m_seasonsBreadcrumbSizer = new wxBoxSizer(wxHORIZONTAL);
-  header->Add(m_seasonsBreadcrumbSizer, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT,
-              FromDIP(8));
+  header->Add(m_seasonsBreadcrumbSizer, 1,
+              wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(16));
 
   m_seasonsActivity = new wxActivityIndicator(m_seasonsPage, wxID_ANY);
   m_seasonsActivity->Hide();
   header->Add(m_seasonsActivity, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT,
               FromDIP(8));
 
-  sizer->Add(header, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(4));
+  sizer->Add(header, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
 
   m_seasonsCards = new PosterCards(m_seasonsPage);
   m_seasonsCards->SetSelectCallback([this](const std::string &key, size_t idx) {
@@ -304,20 +349,63 @@ void SeriesPanel::BuildEpisodesPage() {
 
   auto *sizer = new wxBoxSizer(wxVERTICAL);
 
+  // Line 1: header — like on other panels
+  auto *titleSizer = new wxBoxSizer(wxHORIZONTAL);
+
+  m_episodesHeader = new wxStaticText(m_episodesPage, wxID_ANY, _U("Series"));
+  {
+    wxFont f = m_episodesHeader->GetFont();
+    f.SetPointSize(12);
+    f.SetWeight(wxFONTWEIGHT_BOLD);
+    m_episodesHeader->SetFont(f);
+  }
+  titleSizer->Add(m_episodesHeader, 0, wxALIGN_CENTER_VERTICAL | wxLEFT,
+                  FromDIP(8));
+
+  m_episodesHeaderName = new wxStaticText(m_episodesPage, wxID_ANY, "");
+  {
+    wxFont f = m_episodesHeaderName->GetFont();
+    f.SetPointSize(f.GetPointSize() - 1);
+    m_episodesHeaderName->SetFont(f);
+  }
+  titleSizer->Add(m_episodesHeaderName, 0, wxALIGN_CENTER_VERTICAL | wxLEFT,
+                  FromDIP(8));
+  titleSizer->AddStretchSpacer(1);
+
+  const int headerH =
+      m_mainFrame ? m_mainFrame->GetHeaderRowHeight() : FromDIP(28);
+  titleSizer->SetMinSize(wxSize(-1, headerH));
+  sizer->Add(titleSizer, 0, wxEXPAND | wxTOP, FromDIP(8));
+
+  // Line 2: Back icon + breadcrumb
   auto *header = new wxBoxSizer(wxHORIZONTAL);
 
-  m_episodesBackBtn =
-      new wxButton(m_episodesPage, wxID_ANY,
-                   wxString::FromUTF8("\xE2\x86\x90 ") + _U("Back"));
-  m_episodesBackBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked, this);
-  header->Add(m_episodesBackBtn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT,
-              FromDIP(8));
+  {
+    wxBitmapBundle icon = LoadSvgIcon("back", this);
+    if (icon.IsOk()) {
+      m_episodesBackBmpBtn =
+          new wxBitmapButton(m_episodesPage, wxID_ANY, icon);
+      m_episodesBackBmpBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked,
+                                 this);
+      m_episodesBackBmpBtn->SetToolTip(_U("Back"));
+      m_episodesBackBmpBtn->SetMinSize(wxSize(FromDIP(32), FromDIP(32)));
+      header->Add(m_episodesBackBmpBtn, 0, wxALIGN_CENTER_VERTICAL | wxALL,
+                  FromDIP(5));
+    } else {
+      m_episodesBackBtn =
+          new wxButton(m_episodesPage, wxID_ANY,
+                       wxString::FromUTF8("\xE2\x86\x90 ") + _U("Back"));
+      m_episodesBackBtn->Bind(wxEVT_BUTTON, &SeriesPanel::OnBackClicked, this);
+      header->Add(m_episodesBackBtn, 0, wxALIGN_CENTER_VERTICAL | wxALL,
+                  FromDIP(5));
+    }
+  }
 
   m_episodesBreadcrumbSizer = new wxBoxSizer(wxHORIZONTAL);
-  header->Add(m_episodesBreadcrumbSizer, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT,
-              FromDIP(8));
+  header->Add(m_episodesBreadcrumbSizer, 1,
+              wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(16));
 
-  sizer->Add(header, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(4));
+  sizer->Add(header, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
 
   m_episodesList =
       new wxDataViewListCtrl(m_episodesPage, wxID_ANY, wxDefaultPosition,
@@ -528,6 +616,10 @@ void SeriesPanel::Reset() {
     m_seasonsBreadcrumbSizer->Clear(true);
   if (m_episodesBreadcrumbSizer)
     m_episodesBreadcrumbSizer->Clear(true);
+  if (m_seasonsHeaderName)
+    m_seasonsHeaderName->SetLabel("");
+  if (m_episodesHeaderName)
+    m_episodesHeaderName->SetLabel("");
   if (m_cards)
     m_cards->SetTotalCount(0);
   if (m_activity) {
@@ -1118,94 +1210,77 @@ void SeriesPanel::RebuildBreadcrumbs() {
   RebuildEpisodesBreadcrumb();
 }
 
+void SeriesPanel::AddBreadcrumbSegment(wxBoxSizer *sizer, wxWindow *parent,
+                                       const wxString &text,
+                                       const std::function<void()> &action) {
+  auto *lbl = new wxStaticText(parent, wxID_ANY, text);
+  wxFont f = lbl->GetFont();
+  f.SetWeight(wxFONTWEIGHT_BOLD);
+  if (action) {
+    f.SetUnderlined(true);
+    lbl->SetFont(f);
+    lbl->Bind(wxEVT_LEFT_DOWN, [action](wxMouseEvent &) { action(); });
+  } else {
+    lbl->SetFont(f);
+  }
+  sizer->Add(lbl, 0, wxALIGN_CENTER_VERTICAL);
+}
+
+void SeriesPanel::AddBreadcrumbSeparator(wxBoxSizer *sizer, wxWindow *parent) {
+  auto *sep = new wxStaticText(parent, wxID_ANY, wxString::FromUTF8(" / "));
+  wxFont f = sep->GetFont();
+  f.SetWeight(wxFONTWEIGHT_NORMAL);
+  sep->SetFont(f);
+  sep->SetForegroundColour(
+      wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+  sizer->Add(sep, 0, wxALIGN_CENTER_VERTICAL);
+}
+
 void SeriesPanel::RebuildSeasonsBreadcrumb() {
-  if (!m_seasonsBreadcrumbSizer)
+  if (!m_seasonsBreadcrumbSizer || !m_seasonsPage)
     return;
 
   m_seasonsBreadcrumbSizer->Clear(true);
 
-  auto addLbl = [this](const wxString &text, bool bold) -> wxStaticText * {
-    auto *lbl = new wxStaticText(m_seasonsPage, wxID_ANY, text);
-    wxFont f = lbl->GetFont();
-    f.SetPointSize(f.GetPointSize() + 2);
-    if (bold)
-      f.SetWeight(wxFONTWEIGHT_BOLD);
-    lbl->SetFont(f);
-    return lbl;
-  };
-  auto addSep = [this]() -> wxStaticText * {
-    auto *s = new wxStaticText(m_seasonsPage, wxID_ANY,
-                               wxString::FromUTF8(" \xC2\xB7 "));
-    wxFont f = s->GetFont();
-    f.SetPointSize(f.GetPointSize() + 2);
-    s->SetFont(f);
-    s->SetForegroundColour(
-        wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-    return s;
-  };
+  const wxString name =
+      m_currentSeriesName.empty() ? _U("No name") : m_currentSeriesName;
 
-  auto *seriesLbl = addLbl(_U("Series"), false);
-  seriesLbl->SetCursor(wxCURSOR_HAND);
-  seriesLbl->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) {
-    GoBackToLevel(Level::SeriesList);
-  });
-  m_seasonsBreadcrumbSizer->Add(seriesLbl, 0, wxALIGN_CENTER_VERTICAL);
-  m_seasonsBreadcrumbSizer->Add(addSep(), 0, wxALIGN_CENTER_VERTICAL);
-  m_seasonsBreadcrumbSizer->Add(addLbl(m_currentSeriesName, true), 0,
-                                wxALIGN_CENTER_VERTICAL);
+  AddBreadcrumbSegment(m_seasonsBreadcrumbSizer, m_seasonsPage, _U("Series"),
+                       [this]() { GoBackToLevel(Level::SeriesList); });
+  AddBreadcrumbSeparator(m_seasonsBreadcrumbSizer, m_seasonsPage);
+  AddBreadcrumbSegment(m_seasonsBreadcrumbSizer, m_seasonsPage, name, {});
 
+  if (m_seasonsHeaderName)
+    m_seasonsHeaderName->SetLabel(name);
   m_seasonsPage->Layout();
 }
 
 void SeriesPanel::RebuildEpisodesBreadcrumb() {
-  if (!m_episodesBreadcrumbSizer)
+  if (!m_episodesBreadcrumbSizer || !m_episodesPage)
     return;
 
   m_episodesBreadcrumbSizer->Clear(true);
 
-  auto addLbl = [this](const wxString &text, bool bold) -> wxStaticText * {
-    auto *lbl = new wxStaticText(m_episodesPage, wxID_ANY, text);
-    wxFont f = lbl->GetFont();
-    f.SetPointSize(f.GetPointSize() + 2);
-    if (bold)
-      f.SetWeight(wxFONTWEIGHT_BOLD);
-    lbl->SetFont(f);
-    return lbl;
-  };
-  auto addSep = [this]() -> wxStaticText * {
-    auto *s = new wxStaticText(m_episodesPage, wxID_ANY,
-                               wxString::FromUTF8(" \xC2\xB7 "));
-    wxFont f = s->GetFont();
-    f.SetPointSize(f.GetPointSize() + 2);
-    s->SetFont(f);
-    s->SetForegroundColour(
-        wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-    return s;
-  };
-
-  auto *seriesLbl = addLbl(_U("Series"), false);
-  seriesLbl->SetCursor(wxCURSOR_HAND);
-  seriesLbl->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) {
-    GoBackToLevel(Level::SeriesList);
-  });
-  m_episodesBreadcrumbSizer->Add(seriesLbl, 0, wxALIGN_CENTER_VERTICAL);
-  m_episodesBreadcrumbSizer->Add(addSep(), 0, wxALIGN_CENTER_VERTICAL);
-
-  auto *showLbl = addLbl(m_currentSeriesName, true);
-  showLbl->SetCursor(wxCURSOR_HAND);
-  showLbl->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) {
-    GoBackToLevel(Level::Seasons);
-  });
-  m_episodesBreadcrumbSizer->Add(showLbl, 0, wxALIGN_CENTER_VERTICAL);
-  m_episodesBreadcrumbSizer->Add(addSep(), 0, wxALIGN_CENTER_VERTICAL);
-
+  const wxString name =
+      m_currentSeriesName.empty() ? _U("No name") : m_currentSeriesName;
   const wxString seasonLabel =
       (m_currentSeasonNumber == 0)
           ? _U("Specials")
           : wxString::Format(_U("Season %d"), m_currentSeasonNumber);
-  m_episodesBreadcrumbSizer->Add(addLbl(seasonLabel, true), 0,
-                                 wxALIGN_CENTER_VERTICAL);
 
+  AddBreadcrumbSegment(m_episodesBreadcrumbSizer, m_episodesPage,
+                       _U("Series"), [this]() {
+                         GoBackToLevel(Level::SeriesList);
+                       });
+  AddBreadcrumbSeparator(m_episodesBreadcrumbSizer, m_episodesPage);
+  AddBreadcrumbSegment(m_episodesBreadcrumbSizer, m_episodesPage, name,
+                       [this]() { GoBackToLevel(Level::Seasons); });
+  AddBreadcrumbSeparator(m_episodesBreadcrumbSizer, m_episodesPage);
+  AddBreadcrumbSegment(m_episodesBreadcrumbSizer, m_episodesPage, seasonLabel,
+                       {});
+
+  if (m_episodesHeaderName)
+    m_episodesHeaderName->SetLabel(name);
   m_episodesPage->Layout();
 }
 
