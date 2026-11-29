@@ -644,8 +644,7 @@ jobs:
           [ "$GLIBC_UPSTREAM" = "2.42" ] \
             || { echo "::error::glibc $GLIBC_PKG, upstream $GLIBC_UPSTREAM, ожидалось 2.42"; exit 1; }
 
-          echo "[7/8] Установка toolchain (jack2 явно как провайдер jack)"
-          pacman -S --noconfirm --needed jack2
+          echo "[7/8] Установка toolchain"
           pacman -S --noconfirm --needed \
             base-devel cmake git patchelf wget curl \
             autoconf automake libtool gettext pkgconf \
