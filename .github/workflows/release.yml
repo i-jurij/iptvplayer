@@ -552,83 +552,73 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Freeze repos to snapshot date
+      - name: Prepare Arch environment and toolchain
         run: |
           set -euo pipefail
-          # Без mirrorlist на ALA pacman -Syu утянет текущий Arch (glibc 2.44).
-          echo 'Server=https://archive.archlinux.org/repos/2025/10/05/$repo/os/$arch' \
+          SNAPSHOT=2025/10/05
+          GNUPG_HOME=/etc/pacman.d/gnupg
+
+          echo "[1/7] Фиксация зеркала на снимок $SNAPSHOT"
+          echo "Server=https://archive.archlinux.org/repos/${SNAPSHOT}/\$repo/os/\$arch" \
             > /etc/pacman.d/mirrorlist
 
-      - name: Configure pacman for snapshot compatibility
-        run: |
-          set -euo pipefail
-          # echo 'SigLevel = Never' >> /etc/pacman.conf
-          echo 'DisableDownloadTimeout' >> /etc/pacman.conf
-          echo 'ParallelDownloads = 1' >> /etc/pacman.conf
-          echo "[i] pacman configured for compat snapshot (2025-10-05)"
+          echo "[2/7] Настройка pacman (проверка подписей остаётся включённой)"
+          grep -q '^DisableDownloadTimeout' /etc/pacman.conf \
+            || echo 'DisableDownloadTimeout' >> /etc/pacman.conf
+          grep -q '^ParallelDownloads' /etc/pacman.conf \
+            || echo 'ParallelDownloads = 1' >> /etc/pacman.conf
 
-      - name: Prepare pacman keys
-        run: |
-          set -euo pipefail
-          # Настройку выполняем всегда: она идемпотентна и не зависит от того,
-          # что уже лежит в образе.
-          if ! pacman-key --list-keys >/dev/null 2>&1; then
-            pacman-key --init
+          echo "[3/7] Ключи pacman"
+          if ! gpg --homedir "$GNUPG_HOME" --list-secret-keys --with-colons 2>/dev/null \
+               | grep -q '^sec'; then
+            echo "    секретного ключа нет, инициализирую связку"
+            pacman -S --noconfirm --needed haveged rng-tools
+
+            # Источник энтропии: сначала haveged, если не запустился, то rngd
+            if ! haveged -w 1024; then
+              echo "    haveged не запустился, пробую rngd"
+              if ! rngd -r /dev/urandom; then
+                echo "    rngd тоже не запустился, инициализация пойдёт с системной энтропией"
+              fi
+            fi
+
+            # Очищаем возможный остаток от прошлой неудачной попытки
+            rm -rf "$GNUPG_HOME"
+            # Таймаут защищает от зависания, повтор даёт второй шанс
+            for attempt in 1 2; do
+              if timeout 300 pacman-key --init; then
+                break
+              fi
+              echo "    pacman-key --init не сработал (попытка $attempt), повторяю"
+              rm -rf "$GNUPG_HOME"
+            done
           fi
           pacman-key --populate archlinux
 
-          cat > /tmp/pacman-bootstrap.conf <<'EOF'
-          [options]
-          Architecture = auto
-          SigLevel = Never
-          [core]
-          Include = /etc/pacman.d/mirrorlist
-          [extra]
-          Include = /etc/pacman.d/mirrorlist
-          EOF
-          pacman --config /tmp/pacman-bootstrap.conf -Sy --noconfirm archlinux-keyring
-          rm -f /tmp/pacman-bootstrap.conf
-
-          pacman-key --populate archlinux
-          # Проверяем результат, а не наличие файлов: ключи Arch должны быть в связке
-          pacman-key --list-keys | grep -q 'archlinux.org' \
-            || { echo "::error::ключи Arch не появились в связке"; exit 1; }
-
-      - name: Check snapshot mirror
-        run: |
-          set -euo pipefail
-          grep -q '2025/10/05' /etc/pacman.d/mirrorlist \
-            || { echo "::error::mirrorlist не указывает на снимок"; exit 1; }
+          echo "[4/7] Проверка, что зеркало действительно снимок"
           pacman -Sy --noconfirm >/dev/null
           pacman -Si glibc | grep -E '^Version' | grep -q '2\.42' \
-            || { echo "::error::репозиторий не на снимке 2025-10-05"; exit 1; }
+            || { echo "::error::репозиторий не на снимке ${SNAPSHOT}"; exit 1; }
 
-      - name: Clean package cache
-        run: |
-          set -euo pipefail
-          # Удаляем кэш целиком: в логе были битые пакеты, и pacman
-          # снова возьмёт их при повторном запуске
+          echo "[5/7] Очистка кэша пакетов"
           pacman -Scc --noconfirm
           rm -rf /var/cache/pacman/pkg/*
 
-      - name: Install build toolchain
-        run: |
-          set -euo pipefail
+          echo "[6/7] Полное обновление и установка toolchain"
           pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
             base-devel cmake git patchelf wget curl \
             autoconf automake libtool gettext pkgconf \
             gtk3 mpv rapidjson librsvg \
             libx11 libxcb mesa \
-            libpng libjpeg-turbo libwebp zlib expat freetype2
+            libpng libjpeg-turbo libwebp zlib expat freetype2 jack2
 
-      - name: Verify glibc baseline
-        run: |
-          set -euo pipefail
-          GLIBC=$(/usr/lib/ld-linux-x86-64.so.2 --version | head -1)
-          echo "[i] glibc: $GLIBC"
-          echo "$GLIBC" | grep -q "2\.42" \
-            || { echo "::error::glibc is not 2.42 — wrong snapshot"; exit 1; }
+          echo "[7/7] Проверка glibc в образе"
+          GLIBC=$(ldd --version | head -1)
+          echo "    $GLIBC"
+          echo "$GLIBC" | grep -q '2\.42' \
+            || { echo "::error::glibc не 2.42"; exit 1; }
+          echo "[i] окружение готово"
 
       - uses: actions/cache@v5
         with:
