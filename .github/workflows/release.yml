@@ -569,17 +569,29 @@ jobs:
             || echo 'ParallelDownloads = 1' >> /etc/pacman.conf
           pacman -Scc --noconfirm
 
-          echo "[3/8] Bootstrap: keyring и entropy-инструменты (временно SigLevel = Never)"
+          echo "[3/8] Bootstrap: entropy-инструменты и keyring из актуального репозитория"
+          # Временный конфиг без проверки подписей. Нужен только для установки keyring,
+          # который сам проверяет подписи остальных пакетов.
           grep -v '^SigLevel' /etc/pacman.conf \
             | sed 's/^\[options\]/[options]\nSigLevel = Never/' \
             > /tmp/pacman-bootstrap.conf
+
+          # Утилиты энтропии ставим из снимка, как и раньше
           pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
-            archlinux-keyring haveged rng-tools
-          # Обновляем только keyring из актуального репозитория, остальные пакеты остаются из снимка
-          sed 's#/repos/${SNAPSHOT}/#/repos/last/#' /etc/pacman.d/mirrorlist > /tmp/mirrorlist-last
-          pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
-            --dbpath /var/lib/pacman --cachedir /var/cache/pacman/pkg \
-            archlinux-keyring
+            haveged rng-tools
+
+          # Зеркало для keyring: тот же список, но с /repos/last/ вместо снимка.
+          # Двойные кавычки нужны, чтобы раскрылась переменная ${SNAPSHOT}.
+          sed "s#/repos/${SNAPSHOT}/#/repos/last/#" /etc/pacman.d/mirrorlist \
+            > /tmp/mirrorlist-last
+
+          # Конфиг, в котором все репозитории берутся с /tmp/mirrorlist-last
+          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-last#g' /tmp/pacman-bootstrap.conf \
+            > /tmp/pacman-keyring.conf
+
+          pacman --config /tmp/pacman-keyring.conf --noscriptlet -Sy --noconfirm archlinux-keyring
+          echo "[i] keyring установлен: $(pacman -Q archlinux-keyring)"
+
 
           echo "[4/8] Запуск источника энтропии"
           haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
@@ -618,8 +630,26 @@ jobs:
               || echo "::warning::не удалось подписать ключ $fpr"
           done < "$TRUSTED"
 
-          MAINTAINERS=("dbermond@archlinux.org" "dvzrv@archlinux.org")
-          for email in "${MAINTAINERS[@]}"; do
+          # Закреплённые fingerprint'ы из официального источника (необязательно).
+          # Заполнять вручную после проверки. Пустой массив отключает этот шаг.
+          PINNED_FPRS=()
+          for fpr in "${PINNED_FPRS[@]}"; do
+            if gpg --homedir "$GNUPG_HOME" --list-keys "$fpr" >/dev/null 2>&1; then
+              pacman-key --lsign-key "$fpr" >/dev/null 2>&1 \
+                || echo "::warning::не удалось подписать закреплённый ключ $fpr"
+            else
+              echo "::warning::закреплённый ключ $fpr отсутствует в keyring"
+            fi
+          done
+
+          # Мейнтейнеры, чьи пакеты падали с unknown trust в логе
+          MAINTAINER_EMAILS=(
+            "dbermond@archlinux.org"
+            "dvzrv@archlinux.org"
+            "antiz@archlinux.org"
+            "anthraxx@archlinux.org"
+          )
+          for email in "${MAINTAINER_EMAILS[@]}"; do
             FPRS=$(gpg --homedir "$GNUPG_HOME" --with-colons --list-keys 2>/dev/null \
               | awk -F: -v em="$email" '
                   /^pub:/ { valid = ($2 !~ /[redi]/) }
@@ -633,7 +663,8 @@ jobs:
               continue
             fi
             echo "[i] явное доверие для $email: $FPRS"
-            pacman-key --lsign-key "$FPRS"
+            pacman-key --lsign-key "$FPRS" >/dev/null 2>&1 \
+              || echo "::warning::не удалось подписать ключ $email ($FPRS)"
           done
 
           echo "[6/8] Очистка кэша, полная синхронизация и обновление системы"
