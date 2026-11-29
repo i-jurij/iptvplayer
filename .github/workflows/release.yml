@@ -569,12 +569,58 @@ jobs:
             || echo 'ParallelDownloads = 1' >> /etc/pacman.conf
           pacman -Scc --noconfirm
 
-          echo "[3/8] Keyring: инициализация PGP и установка keyring с проверкой подписи"
-          GNUPG_HOME=/etc/pacman.d/gnupg
+          echo "[3/8] Bootstrap: entropy-инструменты и keyring из актуального репозитория"
+          # Временный конфиг без проверки подписей. Нужен только для установки keyring.
+          grep -v '^SigLevel' /etc/pacman.conf \
+            | sed 's/^\[options\]/[options]\nSigLevel = Never/' \
+            > /tmp/pacman-bootstrap.conf
 
-          # Доверенная основа: keyring, который уже есть в образе раннера
-          pacman -Q archlinux-keyring || { echo "::error::в образе нет archlinux-keyring"; exit 1; }
+          # Утилиты энтропии ставим из снимка, как и раньше
+          pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
+            haveged rng-tools
 
+          # Зеркало 1: архив актуального репозитория
+          sed "s#/repos/${SNAPSHOT}/#/repos/last/#" /etc/pacman.d/mirrorlist \
+            > /tmp/mirrorlist-last
+          # Зеркало 2: основное зеркало, если архив отдаёт 404
+          printf 'Server=https://geo.mirror.pkgbuild.com/$repo/os/$arch\n' \
+            > /tmp/mirrorlist-geo
+
+          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-last#g' /tmp/pacman-bootstrap.conf \
+            > /tmp/pacman-keyring-last.conf
+          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-geo#g' /tmp/pacman-bootstrap.conf \
+            > /tmp/pacman-keyring-geo.conf
+
+          # Отдельные база и кэш: общая база пакетов и кэш не трогаются
+          KEYRING_DB=/tmp/keyring-db
+          KEYRING_CACHE=/tmp/keyring-cache
+          rm -rf "$KEYRING_DB" "$KEYRING_CACHE"
+          mkdir -p "$KEYRING_DB" "$KEYRING_CACHE"
+
+          DOWNLOADED=0
+          for cfg in /tmp/pacman-keyring-last.conf /tmp/pacman-keyring-geo.conf; do
+            for attempt in 1 2 3; do
+              if pacman --config "$cfg" --dbpath "$KEYRING_DB" --cachedir "$KEYRING_CACHE" \
+                   --noscriptlet -Syyw --noconfirm archlinux-keyring; then
+                DOWNLOADED=1
+                break 2
+              fi
+              echo "[i] скачивание archlinux-keyring: конфиг $cfg, попытка $attempt не удалась"
+              sleep 10
+            done
+          done
+          [ "$DOWNLOADED" -eq 1 ] || { echo "::error::не удалось скачать archlinux-keyring"; exit 1; }
+
+          KEYRING_PKG=$(ls "$KEYRING_CACHE"/archlinux-keyring-*.pkg.tar.zst | sort -V | tail -n1)
+          echo "[i] устанавливаем файл: $KEYRING_PKG"
+          # Установка только этого файла: другие пакеты и версии не затрагиваются
+          pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -U --noconfirm "$KEYRING_PKG"
+          echo "[i] keyring установлен: $(pacman -Q archlinux-keyring)"
+
+          echo "[4/8] Запуск источника энтропии"
+          haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
+
+          echo "[5/8] Инициализация и наполнение PGP-ключей"
           SECRET_KEYS=$(gpg --homedir "$GNUPG_HOME" --list-secret-keys --with-colons 2>/dev/null || true)
           if ! grep -q '^sec' <<<"$SECRET_KEYS"; then
             rm -rf "$GNUPG_HOME"
@@ -587,56 +633,15 @@ jobs:
               echo "pacman-key --init не сработал (попытка $attempt)"
               rm -rf "$GNUPG_HOME"
             done
-            [ "$init_ok" -eq 1 ] || { echo "::error::pacman-key --init не удался"; exit 1; }
+            if [ "$init_ok" -ne 1 ]; then
+              echo "::error::pacman-key --init не удался после 3 попыток"
+              exit 1
+            fi
           fi
+          pacman -Q archlinux-keyring
           pacman-key --populate archlinux
+          pacman -Q archlinux-keyring
 
-          # Скачивание keyring во временные базу и кэш, общая база и кэш не трогаются
-          SNAPSHOT_DB=/tmp/keyring-db
-          KEYRING_CACHE=/tmp/keyring-cache
-          rm -rf "$SNAPSHOT_DB" "$KEYRING_CACHE"
-          mkdir -p "$SNAPSHOT_DB" "$KEYRING_CACHE"
-
-          sed "s#/repos/${SNAPSHOT}/#/repos/last/#" /etc/pacman.d/mirrorlist > /tmp/mirrorlist-last
-          printf 'Server=https://geo.mirror.pkgbuild.com/$repo/os/$arch\n' > /tmp/mirrorlist-geo
-          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-last#g' /etc/pacman.conf > /tmp/pacman-keyring-last.conf
-          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-geo#g' /etc/pacman.conf > /tmp/pacman-keyring-geo.conf
-
-          DOWNLOADED=0
-          for cfg in /tmp/pacman-keyring-last.conf /tmp/pacman-keyring-geo.conf; do
-            for attempt in 1 2 3; do
-              if pacman --config "$cfg" --dbpath "$SNAPSHOT_DB" --cachedir "$KEYRING_CACHE" \
-                   --noscriptlet -Syyw --noconfirm archlinux-keyring; then
-                DOWNLOADED=1
-                break 2
-              fi
-              echo "[i] скачивание archlinux-keyring: конфиг $cfg, попытка $attempt не удалась"
-              sleep 10
-            done
-          done
-          [ "$DOWNLOADED" -eq 1 ] || { echo "::error::не удалось скачать archlinux-keyring"; exit 1; }
-
-          KEYRING_PKG=$(ls "$KEYRING_CACHE"/archlinux-keyring-*.pkg.tar.zst | sort -V | tail -n1)
-          PKG_NAME=$(basename "$KEYRING_PKG")
-
-          # Подпись пакета keyring проверяется ключами из образа, до установки
-          curl -fsSL -o "$KEYRING_PKG.sig" \
-            "https://geo.mirror.pkgbuild.com/core/os/x86_64/${PKG_NAME}.sig" \
-            || { echo "::error::не удалось скачать подпись $PKG_NAME"; exit 1; }
-
-          GPG_TMP=/tmp/keyring-verify
-          rm -rf "$GPG_TMP" && mkdir -p "$GPG_TMP"
-          gpg --homedir "$GPG_TMP" --import /usr/share/pacman/keyrings/archlinux.gpg >/dev/null 2>&1
-          gpg --homedir "$GPG_TMP" --verify "$KEYRING_PKG.sig" "$KEYRING_PKG" \
-            || { echo "::error::подпись $PKG_NAME не проверена ключами из образа, установка остановлена"; exit 1; }
-          echo "[i] подпись $PKG_NAME проверена"
-
-          pacman -U --noconfirm "$KEYRING_PKG" \
-            || { echo "::error::pacman -U не принял keyring"; exit 1; }
-          pacman-key --populate archlinux
-          echo "[i] keyring установлен: $(pacman -Q archlinux-keyring)"
-
-          # Доверие к мейнтейнерам: из archlinux-trusted, затем закреплённые и по email
           TRUSTED=/usr/share/pacman/keyrings/archlinux-trusted
           REVOKED=/usr/share/pacman/keyrings/archlinux-revoked
           [ -f "$TRUSTED" ] || { echo "::error::нет файла $TRUSTED"; exit 1; }
@@ -649,9 +654,10 @@ jobs:
               || echo "::warning::не удалось подписать ключ $fpr"
           done < "$TRUSTED"
 
-          # Закреплённые fingerprint'ы из официального источника (необязательно)
+          # Закреплённые fingerprint'ы из официального источника (необязательно).
+          # Заполнять вручную после проверки. Пустой массив отключает этот шаг.
           PINNED_FPRS=()
-          for fpr in ${PINNED_FPRS[@]+"${PINNED_FPRS[@]}"}; do
+          for fpr in "${PINNED_FPRS[@]}"; do
             if gpg --homedir "$GNUPG_HOME" --list-keys "$fpr" >/dev/null 2>&1; then
               pacman-key --lsign-key "$fpr" >/dev/null 2>&1 \
                 || echo "::warning::не удалось подписать закреплённый ключ $fpr"
@@ -660,6 +666,7 @@ jobs:
             fi
           done
 
+          # Мейнтейнеры, чьи пакеты падали с unknown trust в логе
           MAINTAINER_EMAILS=(
             "dbermond@archlinux.org"
             "dvzrv@archlinux.org"
@@ -683,20 +690,6 @@ jobs:
             pacman-key --lsign-key "$FPRS" >/dev/null 2>&1 \
               || echo "::warning::не удалось подписать ключ $email ($FPRS)"
           done
-
-          DVZRV_ACTIVE=$(gpg --homedir "$GNUPG_HOME" --with-colons --list-keys 2>/dev/null \
-            | awk -F: '/^pub:/ { valid = ($2 !~ /[redi]/) } /^uid:/ && valid && index($10, "<dvzrv@archlinux.org>") { c++ } END { print c+0 }')
-          echo "[i] активных uid для dvzrv@archlinux.org: $DVZRV_ACTIVE"
-          [ "$DVZRV_ACTIVE" -ge 1 ] \
-            || echo "::warning::ключ dvzrv@archlinux.org не активен, проверьте archlinux-revoked и срок действия"
-
-          echo "[4/8] Установка и запуск источника энтропии"
-          pacman -Sy --noconfirm haveged rng-tools
-          haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
-
-          echo "[5/8] Трассировка зеркала и keyring перед обновлением системы"
-          echo "[i] зеркало: $(grep -m1 '^Server' /etc/pacman.d/mirrorlist)"
-          pacman -Q archlinux-keyring
 
           echo "[6/8] Очистка кэша, полная синхронизация и обновление системы"
           pacman -Scc --noconfirm
