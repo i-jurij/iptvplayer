@@ -289,7 +289,6 @@ jobs:
               gh api \
                 -X DELETE \
                 /users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions/$id
-                || true
             done
   # =========================================================================
   # 3. Сборка бинарника в Arch-образе. Один раз для appimage и arch-pkg.
