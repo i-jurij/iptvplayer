@@ -242,7 +242,7 @@ void MainFrame::EnsureMoviesPanel() {
       if (!userAdjusted) {
         int totalWidth = splitter->GetClientSize().GetWidth();
         if (totalWidth > 0)
-          splitter->SetSashPosition(totalWidth * 2 / 3);
+          splitter->SetSashPosition(totalWidth * 1 / 2);
       }
     }
     evt.Skip();
