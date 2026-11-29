@@ -575,6 +575,11 @@ jobs:
             > /tmp/pacman-bootstrap.conf
           pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
             archlinux-keyring haveged rng-tools
+          # Обновляем только keyring из актуального репозитория, остальные пакеты остаются из снимка
+          sed 's#/repos/${SNAPSHOT}/#/repos/last/#' /etc/pacman.d/mirrorlist > /tmp/mirrorlist-last
+          pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
+            --dbpath /var/lib/pacman --cachedir /var/cache/pacman/pkg \
+            archlinux-keyring
 
           echo "[4/8] Запуск источника энтропии"
           haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
