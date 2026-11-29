@@ -283,7 +283,7 @@ jobs:
             "/users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions" \
             --paginate \
             --jq '.[].id' \
-          | tail -n +4 \
+          | tail -n +11 \
           | while read -r id; do
               echo "Delete version $id"
               gh api \
@@ -562,15 +562,47 @@ jobs:
       - name: Configure pacman for snapshot compatibility
         run: |
           set -euo pipefail
-          echo 'SigLevel = Never' >> /etc/pacman.conf
+          # echo 'SigLevel = Never' >> /etc/pacman.conf
           echo 'DisableDownloadTimeout' >> /etc/pacman.conf
           echo 'ParallelDownloads = 1' >> /etc/pacman.conf
           echo "[i] pacman configured for compat snapshot (2025-10-05)"
+      - name: Prepare pacman keys
+        run: |
+          set -euo pipefail
+          KEYRING_DIR=/usr/share/pacman/keyrings
+          if [ -d "$KEYRING_DIR" ] && ls "$KEYRING_DIR"/*.gpg >/dev/null 2>&1 \
+             && pacman-key --list-keys >/dev/null 2>&1; then
+            echo "[i] ключи Arch уже есть в образе, настройка не нужна"
+            exit 0
+          fi
+
+          echo "[i] ключей нет, инициализирую связку"
+          pacman-key --init
+          pacman-key --populate archlinux
+
+          # Первый keyring ставим без проверки подписи (он и даёт ключи),
+          # только для этого вызова, через временный конфиг.
+          cat > /tmp/pacman-bootstrap.conf <<'EOF'
+          [options]
+          Architecture = auto
+          SigLevel = Never
+          [core]
+          Include = /etc/pacman.d/mirrorlist
+          [extra]
+          Include = /etc/pacman.d/mirrorlist
+          EOF
+          pacman --config /tmp/pacman-bootstrap.conf -Sy --noconfirm archlinux-keyring
+          rm -f /tmp/pacman-bootstrap.conf
+
+          # Обновляем связку ключами из снимка и подтверждаем, что проверка работает
+          pacman-key --populate archlinux
+          pacman-key --list-keys >/dev/null
+          echo "[i] ключи Arch настроены из снимка 2025-10-05"
 
       - name: Install build toolchain
         run: |
           set -euo pipefail
-          pacman -Sy --noconfirm
+          pacman -Syu --noconfirm
           pacman -S --noconfirm --needed \
             base-devel cmake git patchelf wget curl \
             autoconf automake libtool gettext pkgconf \
