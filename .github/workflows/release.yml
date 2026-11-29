@@ -596,6 +596,9 @@ jobs:
           KEYRING_CACHE=/tmp/keyring-cache
           rm -rf "$KEYRING_DB" "$KEYRING_CACHE"
           mkdir -p "$KEYRING_DB" "$KEYRING_CACHE"
+          # Копия локальной базы: pacman видит, что уже установлено, и качает
+          # ТОЛЬКО archlinux-keyring, а не его полное дерево зависимостей
+          cp -a /var/lib/pacman/. "$KEYRING_DB/" 2>/dev/null || true
 
           DOWNLOADED=0
           for cfg in /tmp/pacman-keyring-last.conf /tmp/pacman-keyring-geo.conf; do
@@ -612,9 +615,26 @@ jobs:
           [ "$DOWNLOADED" -eq 1 ] || { echo "::error::не удалось скачать archlinux-keyring"; exit 1; }
 
           KEYRING_PKG=$(ls "$KEYRING_CACHE"/archlinux-keyring-*.pkg.tar.zst | sort -V | tail -n1)
+          PKG_NAME=$(basename "$KEYRING_PKG")
           echo "[i] устанавливаем файл: $KEYRING_PKG"
+
+          # Подпись пакета keyring проверяется ключами из образа, ДО установки
+          curl -fsSL -o "$KEYRING_PKG.sig" \
+            "https://geo.mirror.pkgbuild.com/core/os/x86_64/${PKG_NAME}.sig" \
+            || curl -fsSL -o "$KEYRING_PKG.sig" \
+                "https://mirror.pkgbuild.com/core/os/x86_64/${PKG_NAME}.sig" \
+            || { echo "::error::не удалось скачать подпись $PKG_NAME"; exit 1; }
+
+          GPG_TMP=/tmp/keyring-verify
+          rm -rf "$GPG_TMP" && mkdir -p "$GPG_TMP"
+          gpg --homedir "$GPG_TMP" --import /usr/share/pacman/keyrings/archlinux.gpg >/dev/null 2>&1
+          gpg --homedir "$GPG_TMP" --verify "$KEYRING_PKG.sig" "$KEYRING_PKG" \
+            || { echo "::error::подпись $PKG_NAME не проверена ключами из образа, установка остановлена"; exit 1; }
+          echo "[i] подпись $PKG_NAME проверена"
+
           # Установка только этого файла: другие пакеты и версии не затрагиваются
           pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -U --noconfirm "$KEYRING_PKG"
+
           echo "[i] keyring установлен: $(pacman -Q archlinux-keyring)"
 
           echo "[4/8] Запуск источника энтропии"
