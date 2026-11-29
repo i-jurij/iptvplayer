@@ -580,18 +580,32 @@ jobs:
           pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
             haveged rng-tools
 
-          # Зеркало для keyring: тот же список, но с /repos/last/ вместо снимка.
-          # Двойные кавычки нужны, чтобы раскрылась переменная ${SNAPSHOT}.
+          # Зеркало 1: архив актуального репозитория (/repos/last/)
           sed "s#/repos/${SNAPSHOT}/#/repos/last/#" /etc/pacman.d/mirrorlist \
             > /tmp/mirrorlist-last
 
-          # Конфиг, в котором все репозитории берутся с /tmp/mirrorlist-last
+          # Зеркало 2: основное зеркало Arch Linux, если архив отдаёт 404
+          printf 'Server=https://geo.mirror.pkgbuild.com/$repo/os/$arch\n' \
+            > /tmp/mirrorlist-geo
+
           sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-last#g' /tmp/pacman-bootstrap.conf \
-            > /tmp/pacman-keyring.conf
+            > /tmp/pacman-keyring-last.conf
+          sed 's#/etc/pacman.d/mirrorlist#/tmp/mirrorlist-geo#g' /tmp/pacman-bootstrap.conf \
+            > /tmp/pacman-keyring-geo.conf
 
-          pacman --config /tmp/pacman-keyring.conf --noscriptlet -Sy --noconfirm archlinux-keyring
+          KEYRING_OK=0
+          for cfg in /tmp/pacman-keyring-last.conf /tmp/pacman-keyring-geo.conf; do
+            for attempt in 1 2 3; do
+              if pacman --config "$cfg" --noscriptlet -Syy --noconfirm archlinux-keyring; then
+                KEYRING_OK=1
+                break 2
+              fi
+              echo "[i] archlinux-keyring: конфиг $cfg, попытка $attempt не удалась"
+              sleep 10
+            done
+          done
+          [ "$KEYRING_OK" -eq 1 ] || { echo "::error::не удалось установить archlinux-keyring"; exit 1; }
           echo "[i] keyring установлен: $(pacman -Q archlinux-keyring)"
-
 
           echo "[4/8] Запуск источника энтропии"
           haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
