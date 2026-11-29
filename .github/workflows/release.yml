@@ -693,6 +693,9 @@ jobs:
 
           echo "[6/8] Очистка кэша, полная синхронизация и обновление системы"
           pacman -Scc --noconfirm
+          echo "[i] зеркало: $(grep -m1 '^Server' /etc/pacman.d/mirrorlist)"
+          echo "[i] кандидат glibc до обновления:"
+          pacman -Si glibc | grep -E '^(Repository|Version)'
           pacman -Syu --noconfirm
           GLIBC_PKG=$(pacman -Q glibc | awk '{print $2}')
           GLIBC_UPSTREAM=${GLIBC_PKG%%[+-]*}
