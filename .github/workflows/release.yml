@@ -566,22 +566,17 @@ jobs:
           echo 'DisableDownloadTimeout' >> /etc/pacman.conf
           echo 'ParallelDownloads = 1' >> /etc/pacman.conf
           echo "[i] pacman configured for compat snapshot (2025-10-05)"
+
       - name: Prepare pacman keys
         run: |
           set -euo pipefail
-          KEYRING_DIR=/usr/share/pacman/keyrings
-          if [ -d "$KEYRING_DIR" ] && ls "$KEYRING_DIR"/*.gpg >/dev/null 2>&1 \
-             && pacman-key --list-keys >/dev/null 2>&1; then
-            echo "[i] ключи Arch уже есть в образе, настройка не нужна"
-            exit 0
+          # Настройку выполняем всегда: она идемпотентна и не зависит от того,
+          # что уже лежит в образе.
+          if ! pacman-key --list-keys >/dev/null 2>&1; then
+            pacman-key --init
           fi
-
-          echo "[i] ключей нет, инициализирую связку"
-          pacman-key --init
           pacman-key --populate archlinux
 
-          # Первый keyring ставим без проверки подписи (он и даёт ключи),
-          # только для этого вызова, через временный конфиг.
           cat > /tmp/pacman-bootstrap.conf <<'EOF'
           [options]
           Architecture = auto
@@ -594,10 +589,27 @@ jobs:
           pacman --config /tmp/pacman-bootstrap.conf -Sy --noconfirm archlinux-keyring
           rm -f /tmp/pacman-bootstrap.conf
 
-          # Обновляем связку ключами из снимка и подтверждаем, что проверка работает
           pacman-key --populate archlinux
-          pacman-key --list-keys >/dev/null
-          echo "[i] ключи Arch настроены из снимка 2025-10-05"
+          # Проверяем результат, а не наличие файлов: ключи Arch должны быть в связке
+          pacman-key --list-keys | grep -q 'archlinux.org' \
+            || { echo "::error::ключи Arch не появились в связке"; exit 1; }
+
+      - name: Check snapshot mirror
+        run: |
+          set -euo pipefail
+          grep -q '2025/10/05' /etc/pacman.d/mirrorlist \
+            || { echo "::error::mirrorlist не указывает на снимок"; exit 1; }
+          pacman -Sy --noconfirm >/dev/null
+          pacman -Si glibc | grep -E '^Version' | grep -q '2\.42' \
+            || { echo "::error::репозиторий не на снимке 2025-10-05"; exit 1; }
+
+      - name: Clean package cache
+        run: |
+          set -euo pipefail
+          # Удаляем кэш целиком: в логе были битые пакеты, и pacman
+          # снова возьмёт их при повторном запуске
+          pacman -Scc --noconfirm
+          rm -rf /var/cache/pacman/pkg/*
 
       - name: Install build toolchain
         run: |
