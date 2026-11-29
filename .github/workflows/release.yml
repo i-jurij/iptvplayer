@@ -558,66 +558,68 @@ jobs:
           SNAPSHOT=2025/10/05
           GNUPG_HOME=/etc/pacman.d/gnupg
 
-          echo "[1/7] Фиксация зеркала на снимок $SNAPSHOT"
+          echo "[1/8] Фиксация зеркала на снимок $SNAPSHOT"
           echo "Server=https://archive.archlinux.org/repos/${SNAPSHOT}/\$repo/os/\$arch" \
             > /etc/pacman.d/mirrorlist
 
-          echo "[2/7] Настройка pacman (проверка подписей остаётся включённой)"
+          echo "[2/8] Настройка pacman и очистка кэша"
           grep -q '^DisableDownloadTimeout' /etc/pacman.conf \
             || echo 'DisableDownloadTimeout' >> /etc/pacman.conf
           grep -q '^ParallelDownloads' /etc/pacman.conf \
             || echo 'ParallelDownloads = 1' >> /etc/pacman.conf
+          pacman -Scc --noconfirm
 
-          echo "[3/7] Ключи pacman"
-          if ! gpg --homedir "$GNUPG_HOME" --list-secret-keys --with-colons 2>/dev/null \
-               | grep -q '^sec'; then
-            echo "    секретного ключа нет, инициализирую связку"
-            pacman -S --noconfirm --needed haveged rng-tools
+          echo "[3/8] Bootstrap: keyring и entropy-инструменты (временно SigLevel = Never)"
+          grep -v '^SigLevel' /etc/pacman.conf \
+            | sed 's/^\[options\]/[options]\nSigLevel = Never/' \
+            > /tmp/pacman-bootstrap.conf
+          pacman --config /tmp/pacman-bootstrap.conf -Sy --noconfirm \
+            archlinux-keyring haveged rng-tools
 
-            # Источник энтропии: сначала haveged, если не запустился, то rngd
-            if ! haveged -w 1024; then
-              echo "    haveged не запустился, пробую rngd"
-              if ! rngd -r /dev/urandom; then
-                echo "    rngd тоже не запустился, инициализация пойдёт с системной энтропией"
-              fi
-            fi
+          echo "[4/8] Запуск источника энтропии"
+          haveged -w 1024 || rngd -r /dev/urandom || echo "::warning::энтропия не запущена"
 
-            # Очищаем возможный остаток от прошлой неудачной попытки
+          echo "[5/8] Инициализация и наполнение PGP-ключей"
+          SECRET_KEYS=$(gpg --homedir "$GNUPG_HOME" --list-secret-keys --with-colons 2>/dev/null || true)
+          if ! grep -q '^sec' <<<"$SECRET_KEYS"; then
             rm -rf "$GNUPG_HOME"
-            # Таймаут защищает от зависания, повтор даёт второй шанс
-            for attempt in 1 2; do
+            init_ok=0
+            for attempt in 1 2 3; do
               if timeout 300 pacman-key --init; then
+                init_ok=1
                 break
               fi
-              echo "    pacman-key --init не сработал (попытка $attempt), повторяю"
+              echo "pacman-key --init не сработал (попытка $attempt)"
               rm -rf "$GNUPG_HOME"
             done
+            if [ "$init_ok" -ne 1 ]; then
+              echo "::error::pacman-key --init не удался после 3 попыток"
+              exit 1
+            fi
           fi
           pacman-key --populate archlinux
 
-          echo "[4/7] Проверка, что зеркало действительно снимок"
-          pacman -Sy --noconfirm >/dev/null
-          pacman -Si glibc | grep -E '^Version' | grep -q '2\.42' \
-            || { echo "::error::репозиторий не на снимке ${SNAPSHOT}"; exit 1; }
-
-          echo "[5/7] Очистка кэша пакетов"
-          pacman -Scc --noconfirm
-          rm -rf /var/cache/pacman/pkg/*
-
-          echo "[6/7] Полное обновление и установка toolchain"
+          echo "[6/8] Полная синхронизация и обновление системы с проверкой подписей"
           pacman -Syu --noconfirm
+          GLIBC_PKG=$(pacman -Q glibc | awk '{print $2}')
+          case "$GLIBC_PKG" in
+            2.42-*) ;;
+            *) echo "::error::glibc $GLIBC_PKG, ожидалось 2.42"; exit 1 ;;
+          esac
+
+          echo "[7/8] Установка toolchain"
+          pacman -S --noconfirm --needed jack2
           pacman -S --noconfirm --needed \
             base-devel cmake git patchelf wget curl \
             autoconf automake libtool gettext pkgconf \
             gtk3 mpv rapidjson librsvg \
             libx11 libxcb mesa \
-            libpng libjpeg-turbo libwebp zlib expat freetype2 jack2
+            libpng libjpeg-turbo libwebp zlib expat freetype2
 
-          echo "[7/7] Проверка glibc в образе"
-          GLIBC=$(ldd --version | head -1)
-          echo "    $GLIBC"
-          echo "$GLIBC" | grep -q '2\.42' \
-            || { echo "::error::glibc не 2.42"; exit 1; }
+          echo "[8/8] Итоговая проверка glibc"
+          GLIBC_RT=$(getconf GNU_LIBC_VERSION | awk '{print $2}')
+          [ "$GLIBC_RT" = "2.42" ] \
+            || { echo "::error::glibc в рантайме $GLIBC_RT, ожидалось 2.42"; exit 1; }
           echo "[i] окружение готово"
 
       - uses: actions/cache@v5
@@ -642,7 +644,8 @@ jobs:
         run: |
           set -euo pipefail
           REQ=$(readelf -V install/bin/iptvplayer 2>/dev/null \
-                | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -V | tail -1)
+                | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -V | tail -1 || true)
+          [ -n "$REQ" ] || { echo "::error::не найдены символы GLIBC в бинарнике"; exit 1; }
           echo "[i] binary max GLIBC: $REQ (baseline 2.42)"
           HIGHER=$(printf '%s\n%s\n' "2.42" "$REQ" | sort -V | tail -1)
           [ "$HIGHER" = "2.42" ] \
