@@ -573,7 +573,7 @@ jobs:
           grep -v '^SigLevel' /etc/pacman.conf \
             | sed 's/^\[options\]/[options]\nSigLevel = Never/' \
             > /tmp/pacman-bootstrap.conf
-          pacman --config /tmp/pacman-bootstrap.conf -Sy --noconfirm \
+          pacman --config /tmp/pacman-bootstrap.conf --noscriptlet -Sy --noconfirm \
             archlinux-keyring haveged rng-tools
 
           echo "[4/8] Запуск источника энтропии"
@@ -615,12 +615,14 @@ jobs:
           for email in "${MAINTAINERS[@]}"; do
             FPRS=$(gpg --homedir "$GNUPG_HOME" --with-colons --list-keys 2>/dev/null \
               | awk -F: -v em="$email" '
+                  /^pub:/ { valid = ($2 !~ /[redn]/) }
                   /^fpr:/ { fpr = $10 }
-                  /^uid:/ && index($10, "<" em ">") { print fpr }
+                  /^uid:/ && valid && index($10, "<" em ">") { print fpr }
                 ' | sort -u)
             COUNT=$(printf '%s\n' "$FPRS" | grep -c . || true)
             if [ "$COUNT" -ne 1 ]; then
-              echo "::error::для $email найдено ключей: $COUNT, ожидался ровно 1"
+              echo "::error::для $email активных ключей: $COUNT, ожидался ровно 1"
+              echo "$FPRS"
               exit 1
             fi
             echo "[i] явное доверие для $email: $FPRS"
