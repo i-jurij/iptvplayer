@@ -602,7 +602,9 @@ jobs:
               exit 1
             fi
           fi
+          pacman -Q archlinux-keyring
           pacman-key --populate archlinux
+          pacman -Q archlinux-keyring
 
           TRUSTED=/usr/share/pacman/keyrings/archlinux-trusted
           REVOKED=/usr/share/pacman/keyrings/archlinux-revoked
