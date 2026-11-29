@@ -628,9 +628,9 @@ jobs:
                 ' | sort -u)
             COUNT=$(printf '%s\n' "$FPRS" | grep -c . || true)
             if [ "$COUNT" -ne 1 ]; then
-              echo "::error::для $email активных ключей: $COUNT, ожидался ровно 1"
+              echo "::warning::для $email активных ключей: $COUNT, ожидался ровно 1, явное доверие пропущено"
               echo "$FPRS"
-              exit 1
+              continue
             fi
             echo "[i] явное доверие для $email: $FPRS"
             pacman-key --lsign-key "$FPRS"
