@@ -280,7 +280,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api \
-            /users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions \
+            "/users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions" \
             --paginate \
             --jq '.[].id' \
           | tail -n +4 \
@@ -288,8 +288,9 @@ jobs:
               echo "Delete version $id"
               gh api \
                 -X DELETE \
-                /users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions/$id
+                "/users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions/$id" 
             done
+
   # =========================================================================
   # 3. Сборка бинарника в Arch-образе. Один раз для appimage и arch-pkg.
   #    Пропускается, если resolve нашёл готовый install/ для переиспользования.
