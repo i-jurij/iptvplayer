@@ -615,7 +615,7 @@ jobs:
           for email in "${MAINTAINERS[@]}"; do
             FPRS=$(gpg --homedir "$GNUPG_HOME" --with-colons --list-keys 2>/dev/null \
               | awk -F: -v em="$email" '
-                  /^pub:/ { valid = ($2 !~ /[redn]/) }
+                  /^pub:/ { valid = ($2 !~ /[redi]/) }
                   /^fpr:/ { fpr = $10 }
                   /^uid:/ && valid && index($10, "<" em ">") { print fpr }
                 ' | sort -u)
