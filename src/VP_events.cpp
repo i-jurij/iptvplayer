@@ -616,8 +616,9 @@ void VideoPanel::OnClickTimer(wxTimerEvent &) {
     PlayerState st = m_playerController->GetState();
     if (st == PlayerState::Playing)
       Pause();
-    else
+    else if (st == PlayerState::Paused)
       Play();
+    // Stopped / Error / FileLoaded — игнорируем (как кнопка Play)
   }
 }
 
