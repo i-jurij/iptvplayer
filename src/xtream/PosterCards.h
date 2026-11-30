@@ -14,6 +14,7 @@ struct PosterItem {
   std::string name;
   std::string posterUrl; // пусто → placeholder
   double rating = 0.0;   // 0.0 → не показывать
+  int releaseYear = 0;   // 0 → не показывать
   int64_t added = 0;     // unix epoch; для сортировки по added
   bool isFavorite = false;
   bool isWatchlist = false;

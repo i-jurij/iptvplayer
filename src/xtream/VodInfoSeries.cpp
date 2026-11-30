@@ -61,14 +61,10 @@ void VodInfoSeries::BuildUi() {
   sizer->Add(m_titleText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
   m_metaText = new wxStaticText(m_scroll, wxID_ANY, "");
-  {
-    wxFont f = m_metaText->GetFont();
-    f.SetStyle(wxFONTSTYLE_ITALIC);
-    m_metaText->SetFont(f);
-    m_metaText->SetForegroundColour(
-        wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-  }
   sizer->Add(m_metaText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+
+  m_seasonEpisodeText = new wxStaticText(m_scroll, wxID_ANY, "");
+  sizer->Add(m_seasonEpisodeText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
   m_genreText = new wxStaticText(m_scroll, wxID_ANY, "");
   {
@@ -147,6 +143,7 @@ void VodInfoSeries::Clear() {
   m_poster->SetBitmap(wxBitmap());
   m_titleText->SetLabel(_U("Select a series"));
   m_metaText->SetLabel("");
+  m_seasonEpisodeText->SetLabel("");
   m_genreText->SetLabel("");
   m_genreText->Hide();
   m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Watch S1E1"));
@@ -159,6 +156,7 @@ void VodInfoSeries::Clear() {
   m_plotHeader->Hide();
   m_plotText->SetLabel("");
   m_plotText->Hide();
+  m_seasonEpisodeText->Hide();
   m_trailerBtn->Hide();
 
   Layout();
@@ -181,10 +179,11 @@ void VodInfoSeries::SetSeries(
 
   const xtream::InfoFields fields = xtream::ParseInfoJson(infoJson);
 
+  // Line 1: Rating + Year + Genre.
   wxString meta;
   const double rating = fields.rating > 0.0 ? fields.rating : series.rating;
   if (rating > 0.0)
-    meta += wxString::Format("\xE2\x98\x85 %.1f", rating);
+    meta += wxString::Format(_U("Rating: %.1f"), rating);
 
   if (!series.releaseDate.empty()) {
     if (!meta.IsEmpty())
@@ -196,12 +195,38 @@ void VodInfoSeries::SetSeries(
       meta += Str(rd);
   }
 
-  if (!fields.episodeRunTime.empty()) {
+  if (!fields.genre.empty()) {
     if (!meta.IsEmpty())
       meta += "  \xC2\xB7  ";
-    meta += Str(fields.episodeRunTime);
+    meta += _U("Genre:") + " " + Str(fields.genre);
   }
   m_metaText->SetLabel(meta);
+
+  // Line 2: Seasons/episodes + duration.
+  const int seasons = m_totalSeasons;
+  const int episodes = m_totalEpisodes;
+  wxString seasonEpisode;
+  if (seasons > 0) {
+    seasonEpisode += wxString::Format(_U("%d seasons"), seasons);
+  }
+  if (episodes > 0) {
+    if (!seasonEpisode.IsEmpty())
+      seasonEpisode += ", ";
+    seasonEpisode += wxString::Format(_U("%d episodes"), episodes);
+  }
+  if (!fields.episodeRunTime.empty()) {
+    if (!seasonEpisode.IsEmpty())
+      seasonEpisode += "  \xC2\xB7  ";
+    seasonEpisode += Str(fields.episodeRunTime) + _U(" min/episode");
+  }
+
+  if (!seasonEpisode.IsEmpty()) {
+    m_seasonEpisodeText->SetLabel(seasonEpisode);
+    m_seasonEpisodeText->Show();
+  } else {
+    m_seasonEpisodeText->SetLabel("");
+    m_seasonEpisodeText->Hide();
+  }
 
   ApplyInfoFields(fields);
   RefreshPlayButtonLabel();
@@ -218,12 +243,7 @@ void VodInfoSeries::SetSeries(
 }
 
 void VodInfoSeries::ApplyInfoFields(const xtream::InfoFields &fields) {
-  if (!fields.genre.empty()) {
-    m_genreText->SetLabel(_U("Genre:") + " " + Str(fields.genre));
-    m_genreText->Show();
-  } else {
-    m_genreText->Hide();
-  }
+  // Genre is shown in meta line (SetSeries), not here.
 
   if (!fields.director.empty()) {
     m_directorText->SetLabel(_U("Director:") + " " + Str(fields.director));
@@ -323,6 +343,11 @@ void VodInfoSeries::UpdatePoster() {
         Layout();
       },
       cs);
+}
+
+void VodInfoSeries::SetSeasonEpisodeCounts(int seasons, int episodes) {
+  m_totalSeasons = seasons;
+  m_totalEpisodes = episodes;
 }
 
 void VodInfoSeries::OnSize(wxSizeEvent &evt) {

@@ -48,6 +48,8 @@ public:
     m_onPlayTrailer = std::move(cb);
   }
 
+  void SetSeasonEpisodeCounts(int seasons, int episodes);
+
 private:
   void BuildUi();
   void UpdatePoster();
@@ -63,6 +65,7 @@ private:
   wxStaticBitmap *m_poster = nullptr;
   wxStaticText *m_titleText = nullptr;
   wxStaticText *m_metaText = nullptr;
+  wxStaticText *m_seasonEpisodeText = nullptr;
   wxStaticText *m_genreText = nullptr;
   wxButton *m_playBtn = nullptr;
   wxButton *m_seasonsBtn = nullptr;
@@ -70,6 +73,8 @@ private:
   wxStaticText *m_castText = nullptr;
   wxStaticText *m_plotHeader = nullptr;
   wxStaticText *m_plotText = nullptr;
+  int m_totalSeasons = 0;
+  int m_totalEpisodes = 0;
   wxButton *m_trailerBtn = nullptr;
 
   int64_t m_seriesId = 0;

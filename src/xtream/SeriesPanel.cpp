@@ -897,6 +897,8 @@ void SeriesPanel::LoadSeriesPage(bool reset) {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
+    if (s.releaseDate.size() >= 4)
+      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -961,6 +963,8 @@ void SeriesPanel::LoadRecentlyAdded() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
+    if (s.releaseDate.size() >= 4)
+      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1476,6 +1480,8 @@ void SeriesPanel::LoadSeriesFavorites() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
+    if (s.releaseDate.size() >= 4)
+      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
     item.added = s.lastModified;
     item.isFavorite = true;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1515,6 +1521,8 @@ void SeriesPanel::LoadSeriesWatchlist() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
+    if (s.releaseDate.size() >= 4)
+      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = true;
@@ -1680,6 +1688,8 @@ void SeriesPanel::ApplySearch(const std::string &queryLower) {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
+    if (s.releaseDate.size() >= 4)
+      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -2058,6 +2068,17 @@ void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
   resume.episode = rEpisode;
 
   const std::string infoJson = db->GetSeriesInfoJson(seriesId);
+
+  // Count seasons and episodes.
+  const auto seasons = db->GetSeasons(seriesId);
+  int seasonCount = static_cast<int>(seasons.size());
+  int episodeCount = 0;
+  for (const auto &s : seasons) {
+    episodeCount += static_cast<int>(
+        db->GetEpisodes(seriesId, s.seasonNumber).size());
+  }
+  m_infoPanel->SetSeasonEpisodeCounts(seasonCount, episodeCount);
+
   m_infoPanel->SetSeries(series, infoJson, pl->getTitle(), resume);
 
   if (!infoJson.empty())

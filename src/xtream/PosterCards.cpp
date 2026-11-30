@@ -452,6 +452,36 @@ void PosterCards::RenderTile(size_t index) {
   mdc.GetTextExtent(title, &tw, &th);
   mdc.DrawText(title, (posterW - tw) / 2, titleY + (titleH - th) / 2);
 
+  // Rating overlay at bottom of poster, centered.
+  if (item.rating > 0.0 || item.releaseYear > 0) {
+    // Build text: "★ 8.5 · 2024" or just "★ 8.5" or just "2024".
+    wxString ratingText;
+    if (item.rating > 0.0 && item.releaseYear > 0)
+      ratingText = wxString::Format(_U("\xE2\x98\x85 %.1f  \xC2\xB7  %d"),
+                                    item.rating, item.releaseYear);
+    else if (item.rating > 0.0)
+      ratingText = wxString::Format(_U("\xE2\x98\x85 %.1f"), item.rating);
+    else
+      ratingText = wxString::Format(_U("%d"), item.releaseYear);
+
+    wxCoord rw, rh;
+    mdc.GetTextExtent(ratingText, &rw, &rh);
+    const int pad = dip(6);
+    const int badgeW = rw + 2 * pad;
+    const int badgeH = rh + 2 * pad;
+    const int badgeX = (posterW - badgeW) / 2;
+    const int badgeY = posterH - badgeH - dip(4);
+
+    wxColour bg(dark ? wxColour(0, 0, 0, 128)
+                     : wxColour(255, 255, 255, 140));
+    mdc.SetPen(*wxTRANSPARENT_PEN);
+    mdc.SetBrush(wxBrush(bg));
+    mdc.DrawRoundedRectangle(badgeX, badgeY, badgeW, badgeH, 4);
+
+    mdc.SetTextForeground(dark ? *wxWHITE : wxColour(0, 0, 0));
+    mdc.DrawText(ratingText, badgeX + pad, badgeY + (badgeH - rh) / 2);
+  }
+
   mdc.SelectObject(wxNullBitmap);
 
   m_tileCache.Put(index, std::make_shared<wxBitmap>(std::move(bmp)));
