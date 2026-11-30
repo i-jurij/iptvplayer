@@ -1,4 +1,5 @@
-#include "xtream/VodInfoPanel.h"
+#include "xtream/VodInfoCommon.h"
+#include "xtream/VodInfoMovies.h"
 
 #include "LogControl.h"
 #include "LogoCache.h"
@@ -44,41 +45,14 @@ wxString FormatTimeShort(double seconds) {
   return wxString::Format("%02d:%02d", m, s);
 }
 
-std::string GetStr(const rapidjson::Value &v, const char *key) {
-  if (!v.IsObject() || !v.HasMember(key))
-    return std::string();
-  const auto &f = v[key];
-  if (f.IsString())
-    return f.GetString();
-  return std::string();
-}
-
-double GetDouble(const rapidjson::Value &v, const char *key) {
-  if (!v.IsObject() || !v.HasMember(key))
-    return 0.0;
-  const auto &f = v[key];
-  if (f.IsDouble())
-    return f.GetDouble();
-  if (f.IsInt())
-    return static_cast<double>(f.GetInt());
-  if (f.IsString()) {
-    try {
-      return std::stod(f.GetString());
-    } catch (...) {
-      return 0.0;
-    }
-  }
-  return 0.0;
-}
-
 } // namespace
 
-VodInfoPanel::VodInfoPanel(wxWindow *parent) : wxPanel(parent) {
+VodInfoMovies::VodInfoMovies(wxWindow *parent) : wxPanel(parent) {
   BuildUi();
   Clear();
 }
 
-void VodInfoPanel::BuildUi() {
+void VodInfoMovies::BuildUi() {
   SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
 
   auto *outer = new wxBoxSizer(wxVERTICAL);
@@ -142,19 +116,19 @@ void VodInfoPanel::BuildUi() {
 
   m_playBtn = new wxButton(m_scroll, wxID_ANY,
                            wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Play"));
-  m_playBtn->Bind(wxEVT_BUTTON, &VodInfoPanel::OnPlay, this);
+  m_playBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlay, this);
   btnRow->Add(m_playBtn, 0, wxRIGHT, FromDIP(8));
 
   m_playFromBeginningBtn =
       new wxButton(m_scroll, wxID_ANY, _U("Play from beginning"));
-  m_playFromBeginningBtn->Bind(wxEVT_BUTTON, &VodInfoPanel::OnPlayFromBeginning,
+  m_playFromBeginningBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlayFromBeginning,
                                this);
   m_playFromBeginningBtn->Hide();
   btnRow->Add(m_playFromBeginningBtn, 0, wxRIGHT, FromDIP(8));
 
   m_trailerBtn = new wxButton(m_scroll, wxID_ANY, _U("Trailer"));
 
-  m_trailerBtn->Bind(wxEVT_BUTTON, &VodInfoPanel::OnTrailer, this);
+  m_trailerBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnTrailer, this);
   m_trailerBtn->Hide();
   btnRow->Add(m_trailerBtn, 0);
 
@@ -167,10 +141,10 @@ void VodInfoPanel::BuildUi() {
   outer->Add(m_scroll, 1, wxEXPAND);
   SetSizer(outer);
 
-  Bind(wxEVT_SIZE, &VodInfoPanel::OnSize, this);
+  Bind(wxEVT_SIZE, &VodInfoMovies::OnSize, this);
 }
 
-void VodInfoPanel::Clear() {
+void VodInfoMovies::Clear() {
   m_playlistName.clear();
   m_streamId = 0;
   m_posterUrl.clear();
@@ -202,10 +176,10 @@ void VodInfoPanel::Clear() {
   m_scroll->FitInside();
 }
 
-void VodInfoPanel::SetVod(const xtream::XtreamDatabase::VodStream &vod,
-                          const std::string &infoJson,
-                          const std::string &playlistName,
-                          const xtream::XtreamDatabase::PlaybackPosition &playbackPos) {
+void VodInfoMovies::SetVod(const xtream::XtreamDatabase::VodStream &vod,
+                           const std::string &infoJson,
+                           const std::string &playlistName,
+                           const xtream::XtreamDatabase::PlaybackPosition &playbackPos) {
   m_streamId = vod.streamId;
   m_playlistName = playlistName;
   m_posterUrl = vod.posterUrl;
@@ -222,7 +196,7 @@ void VodInfoPanel::SetVod(const xtream::XtreamDatabase::VodStream &vod,
 
   m_titleText->SetLabel(vod.name.empty() ? _U("(Untitled)") : Str(vod.name));
 
-  const InfoFields fields = ParseInfoJson(infoJson);
+  const xtream::InfoFields fields = xtream::ParseInfoJson(infoJson);
 
   wxString meta;
   const double rating = fields.rating > 0.0 ? fields.rating : vod.rating;
@@ -259,7 +233,7 @@ void VodInfoPanel::SetVod(const xtream::XtreamDatabase::VodStream &vod,
   RewrapTexts();
 }
 
-void VodInfoPanel::ApplyInfoFields(const InfoFields &fields) {
+void VodInfoMovies::ApplyInfoFields(const xtream::InfoFields &fields) {
   if (!fields.genre.empty()) {
     m_genreText->SetLabel(_U("Genre:") + " " + Str(fields.genre));
     m_genreText->Show();
@@ -298,7 +272,7 @@ void VodInfoPanel::ApplyInfoFields(const InfoFields &fields) {
   }
 }
 
-void VodInfoPanel::UpdatePoster() {
+void VodInfoMovies::UpdatePoster() {
   if (m_posterUrl.empty() || m_playlistName.empty() || m_streamId <= 0 ||
       !PostersAllowedByOwner(this)) {
     m_poster->SetBitmap(wxBitmap());
@@ -353,12 +327,12 @@ void VodInfoPanel::UpdatePoster() {
       cs);
 }
 
-void VodInfoPanel::OnSize(wxSizeEvent &evt) {
+void VodInfoMovies::OnSize(wxSizeEvent &evt) {
   evt.Skip();
   RewrapTexts();
 }
 
-void VodInfoPanel::RewrapTexts() {
+void VodInfoMovies::RewrapTexts() {
   if (!m_scroll)
     return;
   const int w = m_scroll->GetClientSize().GetWidth() - FromDIP(20);
@@ -377,68 +351,24 @@ void VodInfoPanel::RewrapTexts() {
   m_scroll->FitInside();
 }
 
-void VodInfoPanel::OnPlay(wxCommandEvent &) {
+void VodInfoMovies::OnPlay(wxCommandEvent &) {
   if (m_streamId <= 0)
     return;
   if (m_onPlay)
     m_onPlay(m_streamId, /*fromBeginning=*/false);
 }
 
-void VodInfoPanel::OnPlayFromBeginning(wxCommandEvent &) {
+void VodInfoMovies::OnPlayFromBeginning(wxCommandEvent &) {
   if (m_streamId <= 0)
     return;
   if (m_onPlay)
     m_onPlay(m_streamId, /*fromBeginning=*/true);
 }
 
-void VodInfoPanel::OnTrailer(wxCommandEvent &) {
+void VodInfoMovies::OnTrailer(wxCommandEvent &) {
   if (m_trailerUrl.empty())
     return;
-  const wxString url = NormalizeTrailerUrl(m_trailerUrl);
+  const wxString url = xtream::NormalizeTrailerUrl(m_trailerUrl);
   if (!url.IsEmpty())
     wxLaunchDefaultBrowser(url);
-}
-
-VodInfoPanel::InfoFields VodInfoPanel::ParseInfoJson(const std::string &json) {
-  InfoFields fields;
-  if (json.empty())
-    return fields;
-
-  rapidjson::Document d;
-  if (d.Parse(json.c_str()).HasParseError() || !d.IsObject())
-    return fields;
-
-  const rapidjson::Value *info = &d;
-  if (d.HasMember("info") && d["info"].IsObject())
-    info = &d["info"];
-
-  fields.plot = GetStr(*info, "plot");
-  if (fields.plot.empty())
-    fields.plot = GetStr(*info, "description");
-  fields.cast = GetStr(*info, "cast");
-  if (fields.cast.empty())
-    fields.cast = GetStr(*info, "actors");
-  fields.director = GetStr(*info, "director");
-  fields.genre = GetStr(*info, "genre");
-  if (fields.genre.empty())
-    fields.genre = GetStr(*info, "genres");
-  fields.duration = GetStr(*info, "duration");
-  if (fields.duration.empty())
-    fields.duration = GetStr(*info, "episode_run_time");
-  fields.youtubeTrailer = GetStr(*info, "youtube_trailer");
-  if (fields.youtubeTrailer.empty())
-    fields.youtubeTrailer = GetStr(*info, "trailer");
-  fields.rating = GetDouble(*info, "rating");
-
-  return fields;
-}
-
-wxString VodInfoPanel::NormalizeTrailerUrl(const std::string &idOrUrl) {
-  if (idOrUrl.empty())
-    return wxString();
-
-  if (idOrUrl.find("://") != std::string::npos)
-    return Str(idOrUrl);
-
-  return "https://www.youtube.com/watch?v=" + Str(idOrUrl);
 }

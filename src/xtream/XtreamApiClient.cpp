@@ -2,6 +2,7 @@
 
 #include "LogControl.h"
 #include "Utils_Net.h"
+#include "xtream/VodInfoCommon.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/error/en.h>
@@ -2227,6 +2228,28 @@ bool XtreamApiClient::FetchSeriesInfo(const Playlist &pl, int64_t seriesId,
     NormalizeEpisodes(d["episodes"], episodes);
 
   SynthesizeSeasonsFromEpisodes(episodes, seriesId, seasons);
+
+  // ---- Save raw info block + update series metadata ----
+  // Done before BeginTransaction: each operation is atomic on its own;
+  // if subsequent InsertSeriesInfo fails — series_info is already saved
+  // and will be idempotently overwritten on the next fetch.
+  {
+    const rapidjson::Value *infoPtr =
+        (d.HasMember("info") && d["info"].IsObject()) ? &d["info"] : &d;
+
+    rapidjson::StringBuffer buf;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
+    infoPtr->Accept(writer);
+    const std::string infoJson(buf.GetString(), buf.GetSize());
+
+    const int64_t nowSec = static_cast<int64_t>(std::time(nullptr));
+    db.InsertSeriesInfoJson(seriesId, infoJson, nowSec);
+
+    const xtream::InfoFields fields = xtream::ParseInfoJson(infoJson);
+    db.UpdateSeriesMetadata(seriesId, fields.plot, fields.cast,
+                            fields.director, fields.genre,
+                            fields.youtubeTrailer, fields.episodeRunTime);
+  }
 
   if (cancelFlag.load()) {
     LOG_INFO("XtreamApiClient::FetchSeriesInfo: cancelled after parse");

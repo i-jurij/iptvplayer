@@ -1,5 +1,6 @@
 #pragma once
 
+#include "xtream/VodInfoCommon.h"
 #include "xtream/XtreamDatabase.h"
 
 #include <cstdint>
@@ -14,9 +15,9 @@ class wxScrolledWindow;
 class wxStaticBitmap;
 class wxStaticText;
 
-class VodInfoPanel : public wxPanel {
+class VodInfoMovies : public wxPanel {
 public:
-  explicit VodInfoPanel(wxWindow *parent);
+  explicit VodInfoMovies(wxWindow *parent);
 
   void SetVod(const xtream::XtreamDatabase::VodStream &vod,
               const std::string &infoJson, const std::string &playlistName,
@@ -28,27 +29,14 @@ public:
   void SetPlayCallback(PlayCallback cb) { m_onPlay = std::move(cb); }
 
 private:
-  struct InfoFields {
-    std::string plot;
-    std::string cast;
-    std::string director;
-    std::string genre;
-    std::string duration;
-    std::string youtubeTrailer;
-    double rating = 0.0;
-  };
-
   void BuildUi();
   void UpdatePoster();
-  void ApplyInfoFields(const InfoFields &fields);
+  void ApplyInfoFields(const xtream::InfoFields &fields);
   void OnSize(wxSizeEvent &evt);
   void OnPlay(wxCommandEvent &evt);
   void OnPlayFromBeginning(wxCommandEvent &evt);
   void OnTrailer(wxCommandEvent &evt);
   void RewrapTexts();
-
-  static InfoFields ParseInfoJson(const std::string &json);
-  static wxString NormalizeTrailerUrl(const std::string &idOrUrl);
 
   wxScrolledWindow *m_scroll = nullptr;
   wxStaticBitmap *m_poster = nullptr;

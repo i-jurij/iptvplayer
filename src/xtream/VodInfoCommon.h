@@ -1,0 +1,31 @@
+#pragma once
+
+#include <string>
+
+#include <wx/string.h>
+
+namespace xtream {
+
+// Общие поля info-блока, извлекаемые из get_vod_info / get_series_info.
+// duration и episodeRunTime заполняются независимо (не подменяют друг
+// друга): duration <- info.duration; episodeRunTime <- info.episode_run_time,
+// fallback на duration если episode_run_time пуст.
+struct InfoFields {
+  std::string plot;
+  std::string cast;
+  std::string director;
+  std::string genre;
+  std::string duration;
+  std::string episodeRunTime;
+  std::string youtubeTrailer;
+  double rating = 0.0;
+};
+
+// Парсит JSON, разворачивает обёртку "info" если она есть.
+InfoFields ParseInfoJson(const std::string &json);
+
+// URL проходит как есть. Голый YouTube ID оборачивается в
+// https://www.youtube.com/watch?v=<id>.
+wxString NormalizeTrailerUrl(const std::string &idOrUrl);
+
+} // namespace xtream

@@ -9,6 +9,7 @@
 #include <wx/dataview.h>
 #include <wx/panel.h>
 #include <wx/simplebook.h>
+#include <wx/splitter.h>
 #include <wx/srchctrl.h>
 #include <wx/stattext.h>
 #include <wx/tglbtn.h>
@@ -20,6 +21,7 @@
 
 class MainFrame;
 class Playlist;
+class VodInfoSeries;
 namespace xtream {
 class XtreamApiClient;
 class XtreamDatabase;
@@ -119,12 +121,20 @@ private:
   void OnEpisodeActivated(wxDataViewEvent &event);
   void OnPlaybackEnded();
   void PlayNextEpisode();
-  void OnBackClicked(wxCommandEvent &event);
+   void OnBackClicked(wxCommandEvent &event);
 
-  void DrillIntoSeries(int64_t seriesId, const wxString &seriesName);
+   void OnSeriesInfoSelected(const std::string &mediaKey, size_t index);
+   void OnSeriesPlay(const std::string &mediaKey, size_t index);
+   void OnSeriesPlayEpisode(int64_t seriesId, int season, int episodeNum,
+                            bool fromBeginning);
+   void OnSeasonsButtonClicked();
+   void OnPlayTrailer(const std::string &url, const std::string &title);
+
+   void DrillIntoSeries(int64_t seriesId, const wxString &seriesName);
   void PopulateSeasonsCards();
   void PopulateEpisodesList(int seasonNumber);
-  void PlayEpisode(const xtream::XtreamDatabase::Episode &episode);
+   void PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
+                    bool fromBeginning = false);
 
   void PushCurrentState();
   bool PopAndRestore();
@@ -167,6 +177,12 @@ private:
   wxButton *m_refreshBtn = nullptr;
   wxActivityIndicator *m_activity = nullptr;
   PosterCards *m_cards = nullptr;
+
+  // Split layout: posters left, info panel right.
+  wxSplitterWindow *m_seriesSplitter = nullptr;
+  VodInfoSeries *m_infoPanel = nullptr;
+  int64_t m_infoSeriesId = 0;
+  wxString m_infoSeriesName;
 
   std::vector<int> m_categoryIds;
   int m_currentCategoryId = 0;

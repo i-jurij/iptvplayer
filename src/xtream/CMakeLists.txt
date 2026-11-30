@@ -15,8 +15,12 @@ add_library(player_xtream OBJECT
     XtreamApiClient.h
     PosterCards.cpp
     PosterCards.h
-    VodInfoPanel.cpp
-    VodInfoPanel.h
+    VodInfoCommon.cpp
+    VodInfoCommon.h
+    VodInfoMovies.cpp
+    VodInfoMovies.h
+    VodInfoSeries.cpp
+    VodInfoSeries.h
     SeriesPanel.h
 )
 

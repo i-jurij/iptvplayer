@@ -27,7 +27,7 @@ namespace xtream {
 
 namespace {
 
-constexpr int kCurrentSchemaVersion = 1;
+constexpr int kCurrentSchemaVersion = 2;
 // SQLITE_OPEN_NOFOLLOW (SQLite 3.31+) используем числовое значение напрямую.
 constexpr int kWxOpenNofollow = 0x01000000;
 
@@ -458,7 +458,15 @@ bool XtreamDatabase::CreateSchemaV1(bool inTransaction) {
         "container_extension TEXT, info_json TEXT, custom_sid TEXT, "
         "added INTEGER)");
     db.ExecuteUpdate("CREATE INDEX IF NOT EXISTS idx_ep ON "
-                     "series_episodes(series_id, season_number)");
+                      "series_episodes(series_id, season_number)");
+
+    // Schema v2: raw info cache for get_series_info.
+    // All statements in CreateSchemaV1 are IF NOT EXISTS, so running
+    // on an existing v1 database is safe and creates series_info.
+    db.ExecuteUpdate("CREATE TABLE IF NOT EXISTS series_info ("
+                      "series_id INTEGER PRIMARY KEY "
+                      "REFERENCES series(series_id) ON DELETE CASCADE, "
+                      "info_json TEXT, fetched_at INTEGER)");
 
     db.ExecuteUpdate("CREATE TABLE IF NOT EXISTS playback_positions ("
                      "media_key TEXT PRIMARY KEY, "
@@ -1676,8 +1684,152 @@ XtreamDatabase::GetEpisodes(int64_t seriesId, int seasonNumber) const {
     return out;
   } catch (const wxSQLite3::Exception &e) {
     LOG_ERROR("XtreamDatabase::GetEpisodes: %s",
-              e.GetMessage().utf8_str().data());
+               e.GetMessage().utf8_str().data());
     return out;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// series_info + resume point
+// ---------------------------------------------------------------------------
+
+bool XtreamDatabase::InsertSeriesInfoJson(int64_t seriesId,
+                                          const std::string &infoJson,
+                                          int64_t fetchedAt) {
+  if (!m_impl->open.load(std::memory_order_acquire) || seriesId <= 0)
+    return false;
+  std::lock_guard<std::recursive_mutex> lock(m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return false;
+  Database &db = m_impl->writeDb;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "INSERT INTO series_info (series_id, info_json, fetched_at) "
+        "VALUES (?, ?, ?) "
+        "ON CONFLICT(series_id) DO UPDATE SET "
+        "info_json = excluded.info_json, fetched_at = excluded.fetched_at");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, wxLongLong(seriesId));
+    stmt.Bind(2, U8(infoJson));
+    stmt.Bind(3, wxLongLong(fetchedAt));
+    stmt.ExecuteUpdate();
+    return true;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::InsertSeriesInfoJson: %s",
+              e.GetMessage().utf8_str().data());
+    return false;
+  }
+}
+
+std::string XtreamDatabase::GetSeriesInfoJson(int64_t seriesId) const {
+  if (!m_impl->open.load(std::memory_order_acquire) || seriesId <= 0)
+    return std::string();
+  const bool useRead = m_impl->readOpen.load(std::memory_order_acquire);
+  std::lock_guard<std::recursive_mutex> lock(useRead ? m_impl->readMutex
+                                                     : m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return std::string();
+  Database &db = useRead ? m_impl->readDb : m_impl->writeDb;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "SELECT info_json FROM series_info WHERE series_id = ?");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, wxLongLong(seriesId));
+    ResultSet rs = stmt.ExecuteQuery();
+    if (rs.NextRow())
+      return std::string(rs.GetString(0).utf8_str().data());
+    return std::string();
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::GetSeriesInfoJson: %s",
+              e.GetMessage().utf8_str().data());
+    return std::string();
+  }
+}
+
+bool XtreamDatabase::UpdateSeriesMetadata(
+    int64_t seriesId, const std::string &plot, const std::string &castList,
+    const std::string &director, const std::string &genre,
+    const std::string &youtubeTrailer, const std::string &episodeRunTime) {
+  if (!m_impl->open.load(std::memory_order_acquire) || seriesId <= 0)
+    return false;
+  std::lock_guard<std::recursive_mutex> lock(m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return false;
+  Database &db = m_impl->writeDb;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "UPDATE series SET "
+        "plot = ?, cast_list = ?, director = ?, genre = ?, "
+        "youtube_trailer = ?, episode_run_time = ? "
+        "WHERE series_id = ?");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, U8(plot));
+    stmt.Bind(2, U8(castList));
+    stmt.Bind(3, U8(director));
+    stmt.Bind(4, U8(genre));
+    stmt.Bind(5, U8(youtubeTrailer));
+    stmt.Bind(6, U8(episodeRunTime));
+    stmt.Bind(7, wxLongLong(seriesId));
+    stmt.ExecuteUpdate();
+    return true;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::UpdateSeriesMetadata: %s",
+              e.GetMessage().utf8_str().data());
+    return false;
+  }
+}
+
+XtreamDatabase::PlaybackPosition
+XtreamDatabase::GetSeriesResumePoint(int64_t seriesId, int *outSeason,
+                                     int *outEpisodeNum) const {
+  PlaybackPosition result;
+  if (outSeason)
+    *outSeason = 1;
+  if (outEpisodeNum)
+    *outEpisodeNum = 1;
+
+  if (!m_impl->open.load(std::memory_order_acquire) || seriesId <= 0)
+    return result;
+
+  const bool useRead = m_impl->readOpen.load(std::memory_order_acquire);
+  std::lock_guard<std::recursive_mutex> lock(useRead ? m_impl->readMutex
+                                                     : m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return result;
+  Database &db = useRead ? m_impl->readDb : m_impl->writeDb;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "SELECT pp.media_key, pp.position_sec, pp.duration_sec, "
+        "       pp.updated_at, pp.finished, e.season_number, e.episode_num "
+        "FROM playback_positions pp "
+        "JOIN series_episodes e ON pp.media_key = 'episode:' || e.id "
+        "WHERE e.series_id = ? AND pp.position_sec >= 10.0 "
+        "      AND (pp.finished IS NULL OR pp.finished = 0) "
+        "ORDER BY pp.updated_at DESC "
+        "LIMIT 1");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, wxLongLong(seriesId));
+    ResultSet rs = stmt.ExecuteQuery();
+    if (rs.NextRow()) {
+      result.mediaKey = std::string(rs.GetString(0).utf8_str().data());
+      result.position = rs.GetDouble(1);
+      result.duration = rs.GetDouble(2);
+      result.updatedAt = rs.GetInt64(3).GetValue();
+      result.finished = rs.GetInt(4) != 0;
+      if (outSeason)
+        *outSeason = rs.GetInt(5);
+      if (outEpisodeNum)
+        *outEpisodeNum = rs.GetInt(6);
+    }
+    return result;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::GetSeriesResumePoint: %s",
+              e.GetMessage().utf8_str().data());
+    return result;
   }
 }
 

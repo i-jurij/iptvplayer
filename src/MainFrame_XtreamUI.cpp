@@ -211,7 +211,7 @@ void MainFrame::EnsureMoviesPanel() {
         OnMoviesShowContextMenu(mediaKey, screenPos);
       });
 
-  m_moviesInfo = new VodInfoPanel(splitter);
+  m_moviesInfo = new VodInfoMovies(splitter);
   m_moviesInfo->SetPlayCallback(
       [this](int64_t id, bool fromBeginning) {
         OnPlayVod(id, fromBeginning);

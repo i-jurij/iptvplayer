@@ -8,6 +8,7 @@
 #include "Utils_Platform.h"
 #include "Utils_UI.h"
 #include "VP_SvgIcon.h"
+#include "xtream/VodInfoSeries.h"
 #include "xtream/XtreamApiClient.h"
 #include "xtream/XtreamDatabase.h"
 
@@ -208,7 +209,13 @@ void SeriesPanel::BuildSeriesListPage() {
 
   mainSizer->Add(filterSizer, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
 
-  m_cards = new PosterCards(m_seriesListPage);
+  m_seriesSplitter = new wxSplitterWindow(
+      m_seriesListPage, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+      wxSP_LIVE_UPDATE | wxSP_3D);
+  m_seriesSplitter->SetMinimumPaneSize(FromDIP(200));
+
+  m_cards = new PosterCards(m_seriesSplitter);
+  m_infoPanel = new VodInfoSeries(m_seriesSplitter);
 
   Playlist *pl = GetCurrentPlaylist();
   if (pl && pl->isXtream())
@@ -216,8 +223,14 @@ void SeriesPanel::BuildSeriesListPage() {
 
   m_cards->SetLoadMoreCallback([this]() { LoadSeriesPage(false); });
 
+  // Click / Space -> info panel (as in Movies).
   m_cards->SetSelectCallback([this](const std::string &key, size_t idx) {
-    OnSeriesSelected(key, idx);
+    OnSeriesInfoSelected(key, idx);
+  });
+
+  // Enter / Double-click / Focus+Enter -> play resume.
+  m_cards->SetActivateCallback([this](const std::string &key, size_t idx) {
+    OnSeriesPlay(key, idx);
   });
 
   m_cards->SetFavoriteToggleCallback([this](const std::string &mediaKey) {
@@ -241,7 +254,56 @@ void SeriesPanel::BuildSeriesListPage() {
         OnSeriesShowContextMenu(mediaKey, screenPos);
       });
 
-  mainSizer->Add(m_cards, 1, wxEXPAND | wxALL, FromDIP(4));
+  m_infoPanel->SetPlayEpisodeCallback(
+      [this](int64_t seriesId, int season, int episodeNum, bool fromBeginning) {
+        OnSeriesPlayEpisode(seriesId, season, episodeNum, fromBeginning);
+      });
+  m_infoPanel->SetSeasonsCallback([this]() { OnSeasonsButtonClicked(); });
+  m_infoPanel->SetPlayTrailerCallback(
+      [this](const std::string &url, const std::string &title) {
+        OnPlayTrailer(url, title);
+      });
+
+  m_seriesSplitter->SplitVertically(m_cards, m_infoPanel);
+
+  // Persistence splitter (as in Movies).
+  auto *cfg = m_mainFrame ? m_mainFrame->getConfigManager() : nullptr;
+  bool userAdjusted = false;
+  if (cfg) {
+    std::string val = cfg->getSetting("series_split_user_adjusted", "false");
+    userAdjusted = (val == "true");
+  }
+
+  if (cfg && userAdjusted) {
+    int savedPos = cfg->getInt("series_split_pos", -1);
+    if (savedPos > 0)
+      m_seriesSplitter->SetSashPosition(savedPos);
+  }
+
+  m_seriesSplitter->Bind(
+      wxEVT_SIZE, [splitter = m_seriesSplitter, cfg](wxSizeEvent &evt) {
+        if (cfg) {
+          bool adj = (cfg->getSetting("series_split_user_adjusted", "false") ==
+                      "true");
+          if (!adj) {
+            int totalWidth = splitter->GetClientSize().GetWidth();
+            if (totalWidth > 0)
+              splitter->SetSashPosition(totalWidth / 2);
+          }
+        }
+        evt.Skip();
+      });
+
+  m_seriesSplitter->Bind(
+      wxEVT_SPLITTER_SASH_POS_CHANGED, [cfg](wxSplitterEvent &evt) {
+        if (cfg) {
+          cfg->setInt("series_split_pos", evt.GetSashPosition());
+          cfg->setSetting("series_split_user_adjusted", "true");
+        }
+        evt.Skip();
+      });
+
+  mainSizer->Add(m_seriesSplitter, 1, wxEXPAND | wxALL, FromDIP(4));
 
   m_seriesListPage->SetSizer(mainSizer);
   m_seriesListPage->Layout();
@@ -631,6 +693,11 @@ void SeriesPanel::Reset() {
     m_seasonsActivity->Hide();
   }
   SetBusy(false);
+
+  if (m_infoPanel)
+    m_infoPanel->Clear();
+  m_infoSeriesId = 0;
+  m_infoSeriesName.clear();
 }
 
 void SeriesPanel::GoToLevel(Level level) {
@@ -1140,7 +1207,8 @@ void SeriesPanel::OnEpisodeActivated(wxDataViewEvent &evt) {
   PlayEpisode(m_currentEpisodes[idx]);
 }
 
-void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode) {
+void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
+                              bool fromBeginning) {
   auto *pl = GetCurrentPlaylist();
   auto *client = GetClient();
   auto *db = GetDb();
@@ -1164,7 +1232,7 @@ void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode) {
 
   const std::string mediaKey = "episode:" + episode.id;
   double startPosition = 0.0;
-  if (db) {
+  if (!fromBeginning && db) {
     const auto saved = db->GetPlaybackPosition(mediaKey);
     if (saved.hasPosition() && !saved.finished && saved.position >= 10.0) {
       int rewind = 15;
@@ -1964,4 +2032,165 @@ void SeriesPanel::PauseLogoLoading() {
 void SeriesPanel::ResumeLogoLoading() {
   if (m_cards) m_cards->ResumeLogoLoading();
   if (m_seasonsCards) m_seasonsCards->ResumeLogoLoading();
+}
+
+void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
+                                       size_t /*index*/) {
+  const int64_t seriesId = ParseSeriesMediaKey(mediaKey);
+  if (seriesId <= 0 || !m_infoPanel)
+    return;
+
+  auto *db = GetDb();
+  Playlist *pl = GetCurrentPlaylist();
+  if (!db || !pl)
+    return;
+
+  m_infoSeriesId = seriesId;
+
+  const auto series = db->GetSeries(seriesId);
+  m_infoSeriesName = wxString::FromUTF8(series.name);
+
+  int rSeason = 1, rEpisode = 1;
+  const auto pos = db->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+  VodInfoSeries::ResumeInfo resume;
+  resume.hasResume = pos.hasPosition() && !pos.finished;
+  resume.season = rSeason;
+  resume.episode = rEpisode;
+
+  const std::string infoJson = db->GetSeriesInfoJson(seriesId);
+  m_infoPanel->SetSeries(series, infoJson, pl->getTitle(), resume);
+
+  if (!infoJson.empty())
+    return;
+
+  auto dbShared = GetDbShared();
+  auto *client = GetClient();
+  if (!client || !dbShared)
+    return;
+
+  const Playlist plCopy = *pl;
+  const std::string plUuid = pl->getUniqueId();
+  const wxString plTitle = pl->getTitle();
+  wxWeakRef<SeriesPanel> weakThis(this);
+
+  std::thread([weakThis, dbShared, client, plCopy, seriesId, plUuid,
+               plTitle]() {
+    std::atomic<bool> cancel{false};
+    const bool ok = client->FetchSeriesInfo(plCopy, seriesId, *dbShared,
+                                            nullptr, cancel);
+    if (!ok)
+      return;
+    const std::string info = dbShared->GetSeriesInfoJson(seriesId);
+    if (info.empty())
+      return;
+
+    wxTheApp->CallAfter(
+        [weakThis, dbShared, seriesId, info, plUuid, plTitle]() {
+          auto *s = weakThis.get();
+          if (!s || s->IsBeingDeleted())
+            return;
+          Playlist *cur = s->GetCurrentPlaylist();
+          if (!cur || cur->getUniqueId() != plUuid)
+            return;
+          if (s->m_infoSeriesId != seriesId)
+            return;
+          if (!s->m_infoPanel)
+            return;
+
+          const auto series = dbShared->GetSeries(seriesId);
+          int rSeason = 1, rEpisode = 1;
+          const auto pos =
+              dbShared->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+          VodInfoSeries::ResumeInfo resume;
+          resume.hasResume = pos.hasPosition() && !pos.finished;
+          resume.season = rSeason;
+          resume.episode = rEpisode;
+
+          s->m_infoPanel->SetSeries(series, info,
+                                    std::string(plTitle.utf8_str().data()),
+                                    resume);
+        });
+  }).detach();
+}
+
+void SeriesPanel::OnSeriesPlay(const std::string &mediaKey,
+                               size_t /*index*/) {
+  const int64_t seriesId = ParseSeriesMediaKey(mediaKey);
+  if (seriesId <= 0)
+    return;
+
+  int rSeason = 1, rEpisode = 1;
+  if (auto *db = GetDb())
+    db->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+
+  OnSeriesPlayEpisode(seriesId, rSeason, rEpisode, /*fromBeginning=*/false);
+}
+
+void SeriesPanel::OnSeriesPlayEpisode(int64_t seriesId, int season,
+                                      int episodeNum, bool fromBeginning) {
+  auto *db = GetDb();
+  Playlist *pl = GetCurrentPlaylist();
+  if (!db || !pl || !m_mainFrame)
+    return;
+
+  auto episodes = db->GetEpisodes(seriesId, season);
+  if (episodes.empty()) {
+    const auto allSeasons = db->GetSeasons(seriesId);
+    for (const auto &s : allSeasons) {
+      auto eps = db->GetEpisodes(seriesId, s.seasonNumber);
+      if (!eps.empty()) {
+        season = s.seasonNumber;
+        episodes = std::move(eps);
+        break;
+      }
+    }
+    if (episodes.empty()) {
+      if (!m_mainFrame->IsBeingDeleted())
+        m_mainFrame->SetStatusText(_U("No episodes available."), 0);
+      return;
+    }
+    episodeNum = episodes[0].episodeNum;
+  }
+
+  const xtream::XtreamDatabase::Episode *ep = nullptr;
+  for (const auto &e : episodes) {
+    if (e.episodeNum == episodeNum) {
+      ep = &e;
+      break;
+    }
+  }
+  if (!ep) {
+    ep = &episodes[0];
+    season = ep->seasonNumber;
+  }
+
+  m_currentSeriesId = seriesId;
+  m_currentSeriesName = wxString::FromUTF8(db->GetSeries(seriesId).name);
+  m_currentSeasonNumber = season;
+
+  PlayEpisode(*ep, fromBeginning);
+}
+
+void SeriesPanel::OnSeasonsButtonClicked() {
+  if (m_infoSeriesId <= 0)
+    return;
+  DrillIntoSeries(m_infoSeriesId, m_infoSeriesName);
+}
+
+void SeriesPanel::OnPlayTrailer(const std::string &url,
+                                const std::string &title) {
+  if (!m_mainFrame || url.empty())
+    return;
+
+  Channel ch;
+  ch.setName(title.empty() ? "Trailer" : title);
+  ch.setUrl(url);
+  Playlist *pl = GetCurrentPlaylist();
+  if (pl)
+    ch.setPlaylistName(pl->getTitle());
+  ch.setMediaType(MediaType::Vod);
+  ch.setStreamId(0);
+
+  // mediaKey empty — trailer position is not saved.
+  m_mainFrame->PlayChannel(ch, 0.0, std::string());
 }

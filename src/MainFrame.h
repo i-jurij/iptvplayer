@@ -10,7 +10,7 @@
 #include "epg/EpgSourceManagerPanel.h"
 #include "xtream/PosterCards.h"
 #include "xtream/SeriesPanel.h"
-#include "xtream/VodInfoPanel.h"
+#include "xtream/VodInfoMovies.h"
 
 #include <wx/activityindicator.h>
 #include <wx/aui/aui.h>
@@ -484,7 +484,7 @@ private:
   int m_seriesPageIdx = wxNOT_FOUND;
   wxPanel *m_moviesPage = nullptr;
   PosterCards *m_moviesCards = nullptr;
-  VodInfoPanel *m_moviesInfo = nullptr;
+  VodInfoMovies *m_moviesInfo = nullptr;
   wxChoice *m_moviesCategoryChoice = nullptr;
   wxSearchCtrl *m_moviesSearch = nullptr;
   wxChoice *m_moviesSortChoice = nullptr;

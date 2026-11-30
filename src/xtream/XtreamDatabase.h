@@ -198,6 +198,19 @@ public:
   std::vector<Season> GetSeasons(int64_t seriesId) const;
   std::vector<Episode> GetEpisodes(int64_t seriesId, int seasonNumber) const;
 
+  // ---- series_info (raw get_series_info cache) + resume ----
+  bool InsertSeriesInfoJson(int64_t seriesId, const std::string &infoJson,
+                            int64_t fetchedAt = 0);
+  std::string GetSeriesInfoJson(int64_t seriesId) const;
+  bool UpdateSeriesMetadata(int64_t seriesId, const std::string &plot,
+                            const std::string &castList,
+                            const std::string &director,
+                            const std::string &genre,
+                            const std::string &youtubeTrailer,
+                            const std::string &episodeRunTime);
+  PlaybackPosition GetSeriesResumePoint(int64_t seriesId, int *outSeason,
+                                        int *outEpisodeNum) const;
+
   // ---- Search + Recently Added ----
   // Поиск по name_lower. queryLower должен быть приведён вызывающим
   // через wxString::Lower() — SQLite lower() не работает с кириллицей
