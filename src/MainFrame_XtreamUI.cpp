@@ -569,8 +569,11 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
   if (!pl || !pl->isXtream() || !pl->hasVod())
     return;
 
-  if (!m_moviesCards || !m_moviesCards->GetMediaKey(0).empty())
+  if (!m_moviesCards || !m_moviesCards->GetMediaKey(0).empty()) {
+    if (m_moviesCards)
+      m_moviesCards->SetFocusIgnoringChildren();
     return;
+  }
 
   // one-shot auto-refresh. If the catalog has never been
   // downloaded (no "last_update_vod" meta), kick off a refresh once per
@@ -597,7 +600,7 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
     LoadVodPage(true);
     CallAfter([this]() {
       if (m_moviesCards)
-        m_moviesCards->FocusFirst();
+        m_moviesCards->SetFocusIgnoringChildren();
     });
   }
 }
@@ -1289,11 +1292,12 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
 
   m_seriesPanel->OnActivated();
 
-  // If cards are already loaded — don't reset focus to first poster
-  // (as in HandleMoviesPageChanged, line 572).
+  // If cards are already loaded — just move wxWindow keyboard focus.
   if (m_seriesPanel->GetCards() &&
-      !m_seriesPanel->GetCards()->GetMediaKey(0).empty())
+      !m_seriesPanel->GetCards()->GetMediaKey(0).empty()) {
+    m_seriesPanel->GetCards()->SetFocusIgnoringChildren();
     return;
+  }
 
   CallAfter([this]() {
     if (m_seriesPanel)
