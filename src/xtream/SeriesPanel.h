@@ -62,6 +62,7 @@ public:
   // Set keyboard focus to the first series poster (used when the Series tab
   // becomes active). No-op when the list is empty or not shown.
   void FocusFirstPoster();
+  PosterCards* GetCards() const { return m_cards; }
 
   Level CurrentLevel() const { return m_level; }
   void GoToLevel(Level level);

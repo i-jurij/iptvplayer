@@ -1289,6 +1289,12 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
 
   m_seriesPanel->OnActivated();
 
+  // If cards are already loaded — don't reset focus to first poster
+  // (as in HandleMoviesPageChanged, line 572).
+  if (m_seriesPanel->GetCards() &&
+      !m_seriesPanel->GetCards()->GetMediaKey(0).empty())
+    return;
+
   CallAfter([this]() {
     if (m_seriesPanel)
       m_seriesPanel->FocusFirstPoster();
