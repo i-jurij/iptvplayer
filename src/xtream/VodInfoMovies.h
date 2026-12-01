@@ -41,8 +41,8 @@ private:
   wxScrolledWindow *m_scroll = nullptr;
   wxStaticBitmap *m_poster = nullptr;
   wxStaticText *m_titleText = nullptr;
-  wxStaticText *m_metaText = nullptr;
-  wxStaticText *m_genreText = nullptr;
+  wxStaticText *m_infoText = nullptr;      // ★ rating · year · genre
+  wxStaticText *m_durationText = nullptr;  // "Duration: <…>"
   wxStaticText *m_directorText = nullptr;
   wxStaticText *m_castText = nullptr;
   wxStaticText *m_plotHeader = nullptr;

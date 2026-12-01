@@ -45,6 +45,25 @@ wxString FormatTimeShort(double seconds) {
   return wxString::Format("%02d:%02d", m, s);
 }
 
+wxString FormatDuration(const std::string &dur) {
+  if (dur.empty())
+    return wxString();
+  if (dur.find(':') != std::string::npos)
+    return wxString::FromUTF8(dur); // "HH:MM:SS" — как есть
+  try {
+    const int minutes = std::stoi(dur);
+    if (minutes <= 0)
+      return wxString::FromUTF8(dur);
+    const int h = minutes / 60;
+    const int m = minutes % 60;
+    if (h > 0)
+      return wxString::Format("%dh %02dm", h, m);
+    return wxString::Format("%dm", m);
+  } catch (...) {
+  }
+  return wxString::FromUTF8(dur);
+}
+
 } // namespace
 
 VodInfoMovies::VodInfoMovies(wxWindow *parent) : wxPanel(parent) {
@@ -77,28 +96,41 @@ void VodInfoMovies::BuildUi() {
   }
   sizer->Add(m_titleText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
-  m_metaText = new wxStaticText(m_scroll, wxID_ANY, "");
-  {
-    wxFont f = m_metaText->GetFont();
-    f.SetStyle(wxFONTSTYLE_ITALIC);
-    m_metaText->SetFont(f);
-    m_metaText->SetForegroundColour(
-        wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-  }
-  sizer->Add(m_metaText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+  // ★ rating · year · genre
+  m_infoText = new wxStaticText(m_scroll, wxID_ANY, "");
+  sizer->Add(m_infoText, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
-  auto makeRow = [&](wxStaticText *&label, const wxString &hint) {
+  // [Play / Continue] [Play from beginning]  Duration: <…>
+  auto *playRow = new wxBoxSizer(wxHORIZONTAL);
+
+  m_playBtn = new wxButton(m_scroll, wxID_ANY,
+                           wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Play"));
+  m_playBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlay, this);
+  playRow->Add(m_playBtn, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+  m_playFromBeginningBtn =
+      new wxButton(m_scroll, wxID_ANY, _U("Play from beginning"));
+  m_playFromBeginningBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlayFromBeginning,
+                               this);
+  m_playFromBeginningBtn->Hide();
+  playRow->Add(m_playFromBeginningBtn, 0,
+               wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+
+  m_durationText = new wxStaticText(m_scroll, wxID_ANY, "");
+  playRow->Add(m_durationText, 0, wxALIGN_CENTER_VERTICAL);
+
+  sizer->Add(playRow, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+
+  auto makeRow = [&](wxStaticText *&label) {
     label = new wxStaticText(m_scroll, wxID_ANY, "");
     wxFont f = label->GetFont();
     f.SetWeight(wxFONTWEIGHT_BOLD);
     label->SetFont(f);
-    (void)hint;
     sizer->Add(label, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
   };
 
-  makeRow(m_genreText, "Genre");
-  makeRow(m_directorText, "Director");
-  makeRow(m_castText, "Cast");
+  makeRow(m_directorText);
+  makeRow(m_castText);
 
   m_plotHeader = new wxStaticText(m_scroll, wxID_ANY, _U("Plot"));
   {
@@ -112,27 +144,11 @@ void VodInfoMovies::BuildUi() {
   sizer->Add(m_plotText, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
              FromDIP(10));
 
-  auto *btnRow = new wxBoxSizer(wxHORIZONTAL);
-
-  m_playBtn = new wxButton(m_scroll, wxID_ANY,
-                           wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Play"));
-  m_playBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlay, this);
-  btnRow->Add(m_playBtn, 0, wxRIGHT, FromDIP(8));
-
-  m_playFromBeginningBtn =
-      new wxButton(m_scroll, wxID_ANY, _U("Play from beginning"));
-  m_playFromBeginningBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnPlayFromBeginning,
-                               this);
-  m_playFromBeginningBtn->Hide();
-  btnRow->Add(m_playFromBeginningBtn, 0, wxRIGHT, FromDIP(8));
-
   m_trailerBtn = new wxButton(m_scroll, wxID_ANY, _U("Trailer"));
-
   m_trailerBtn->Bind(wxEVT_BUTTON, &VodInfoMovies::OnTrailer, this);
   m_trailerBtn->Hide();
-  btnRow->Add(m_trailerBtn, 0);
-
-  sizer->Add(btnRow, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(10));
+  sizer->Add(m_trailerBtn, 0, wxLEFT | wxRIGHT | wxTOP | wxBOTTOM,
+             FromDIP(10));
 
   m_scroll->SetSizer(sizer);
   m_scroll->FitInside();
@@ -153,9 +169,10 @@ void VodInfoMovies::Clear() {
 
   m_poster->SetBitmap(wxBitmap());
   m_titleText->SetLabel(_U("Select a movie"));
-  m_metaText->SetLabel("");
-  m_genreText->SetLabel("");
-  m_genreText->Hide();
+  m_infoText->SetLabel("");
+  m_infoText->Hide();
+  m_durationText->SetLabel("");
+  m_durationText->Hide();
   m_directorText->SetLabel("");
   m_directorText->Hide();
   m_castText->SetLabel("");
@@ -198,16 +215,36 @@ void VodInfoMovies::SetVod(const xtream::XtreamDatabase::VodStream &vod,
 
   const xtream::InfoFields fields = xtream::ParseInfoJson(infoJson);
 
-  wxString meta;
+  // ★ rating · year · genre
+  wxString info;
   const double rating = fields.rating > 0.0 ? fields.rating : vod.rating;
   if (rating > 0.0)
-    meta += wxString::Format("\xE2\x98\x85 %.1f", rating);
-  if (!fields.duration.empty()) {
-    if (!meta.IsEmpty())
-      meta += "  \xC2\xB7  ";
-    meta += Str(fields.duration);
+    info = wxString::Format("\xE2\x98\x85 %.1f", rating);
+  if (!fields.year.empty()) {
+    if (!info.IsEmpty())
+      info += " \xC2\xB7 ";
+    info += Str(fields.year);
   }
-  m_metaText->SetLabel(meta);
+  if (!fields.genre.empty()) {
+    if (!info.IsEmpty())
+      info += " \xC2\xB7 ";
+    info += Str(fields.genre);
+  }
+  m_infoText->SetLabel(info);
+  if (info.IsEmpty())
+    m_infoText->Hide();
+  else
+    m_infoText->Show();
+
+  // Duration: …
+  const wxString dur = FormatDuration(fields.duration);
+  if (dur.IsEmpty()) {
+    m_durationText->SetLabel("");
+    m_durationText->Hide();
+  } else {
+    m_durationText->SetLabel(_U("Duration:") + " " + dur);
+    m_durationText->Show();
+  }
 
   ApplyInfoFields(fields);
 
@@ -234,13 +271,6 @@ void VodInfoMovies::SetVod(const xtream::XtreamDatabase::VodStream &vod,
 }
 
 void VodInfoMovies::ApplyInfoFields(const xtream::InfoFields &fields) {
-  if (!fields.genre.empty()) {
-    m_genreText->SetLabel(_U("Genre:") + " " + Str(fields.genre));
-    m_genreText->Show();
-  } else {
-    m_genreText->Hide();
-  }
-
   if (!fields.director.empty()) {
     m_directorText->SetLabel(_U("Director:") + " " + Str(fields.director));
     m_directorText->Show();
@@ -345,8 +375,8 @@ void VodInfoMovies::RewrapTexts() {
     m_castText->Wrap(w);
   if (m_directorText && m_directorText->IsShown())
     m_directorText->Wrap(w);
-  if (m_genreText && m_genreText->IsShown())
-    m_genreText->Wrap(w);
+  if (m_infoText && m_infoText->IsShown())
+    m_infoText->Wrap(w);
 
   m_scroll->FitInside();
 }

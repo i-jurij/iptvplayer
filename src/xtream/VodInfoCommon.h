@@ -18,6 +18,7 @@ struct InfoFields {
   std::string duration;
   std::string episodeRunTime;
   std::string youtubeTrailer;
+  std::string year;
   double rating = 0.0;
 };
 

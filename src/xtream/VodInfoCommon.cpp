@@ -35,6 +35,15 @@ double GetDouble(const rapidjson::Value &v, const char *key) {
   return 0.0;
 }
 
+std::string ReadYear(const rapidjson::Value &v) {
+  std::string y = GetStr(v, "year");
+  if (!y.empty())
+    return y;
+  const std::string rd = GetStr(v, "releasedate");
+  if (rd.size() >= 4)
+    return rd.substr(0, 4);
+  return std::string();
+}
 } // namespace
 
 InfoFields ParseInfoJson(const std::string &json) {
@@ -68,6 +77,7 @@ InfoFields ParseInfoJson(const std::string &json) {
   if (fields.youtubeTrailer.empty())
     fields.youtubeTrailer = GetStr(*info, "trailer");
   fields.rating = GetDouble(*info, "rating");
+  fields.year = ReadYear(*info);
 
   return fields;
 }
