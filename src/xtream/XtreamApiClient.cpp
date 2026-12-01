@@ -310,6 +310,11 @@ public:
       m_field = Field::CustomSid;
     else if (key == "category_id")
       m_field = Field::CategoryId;
+    else if (key == "year")
+      m_field = Field::Year;
+    else if (key == "releaseDate" || key == "releasedate" ||
+             key == "release_date")
+      m_field = Field::ReleaseDate;
     else
       m_field = Field::None;
     return true;
@@ -322,6 +327,12 @@ public:
       m_current.added = static_cast<int64_t>(v);
     else if (m_field == Field::CategoryId)
       m_current.categoryId = static_cast<int>(v);
+    else if (m_field == Field::Year && v > 0)
+      m_current.year = std::to_string(v);
+    else if (m_field == Field::ReleaseDate && v > 0) {
+      const std::string s = std::to_string(v);
+      m_current.year = (s.size() >= 4) ? s.substr(0, 4) : s;
+    }
     return true;
   }
 
@@ -332,6 +343,12 @@ public:
       m_current.added = v;
     else if (m_field == Field::CategoryId)
       m_current.categoryId = v;
+    else if (m_field == Field::Year && v > 0)
+      m_current.year = std::to_string(v);
+    else if (m_field == Field::ReleaseDate && v > 0) {
+      const std::string s = std::to_string(v);
+      m_current.year = (s.size() >= 4) ? s.substr(0, 4) : s;
+    }
     return true;
   }
 
@@ -342,6 +359,12 @@ public:
       m_current.added = v;
     else if (m_field == Field::CategoryId)
       m_current.categoryId = static_cast<int>(v);
+    else if (m_field == Field::Year && v > 0)
+      m_current.year = std::to_string(v);
+    else if (m_field == Field::ReleaseDate && v > 0) {
+      const std::string s = std::to_string(v);
+      m_current.year = (s.size() >= 4) ? s.substr(0, 4) : s;
+    }
     return true;
   }
 
@@ -350,6 +373,14 @@ public:
       m_current.rating = v;
     else if (m_field == Field::Rating5based)
       m_current.rating5based = v;
+    else if ((m_field == Field::Year || m_field == Field::ReleaseDate) &&
+             v > 0.0) {
+      int64_t iv = static_cast<int64_t>(v);
+      std::string s = std::to_string(iv);
+      if (m_field == Field::ReleaseDate && s.size() >= 4)
+        s = s.substr(0, 4);
+      m_current.year = s;
+    }
     return true;
   }
 
@@ -367,6 +398,13 @@ public:
       break;
     case Field::CustomSid:
       m_current.customSid = val;
+      break;
+    case Field::Year:
+      m_current.year = val;
+      break;
+    case Field::ReleaseDate:
+      m_current.year =
+          (val.size() >= 4) ? val.substr(0, 4) : val;
       break;
     case Field::StreamId:
     case Field::Added:
@@ -453,7 +491,9 @@ private:
     Added,
     ContainerExtension,
     CustomSid,
-    CategoryId
+    CategoryId,
+    Year,
+    ReleaseDate
   };
 
   FlushFn m_flush;

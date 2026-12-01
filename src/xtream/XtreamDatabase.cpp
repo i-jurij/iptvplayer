@@ -1,7 +1,7 @@
 #include "xtream/XtreamDatabase.h"
-
 #include "LogControl.h"
 #include "Utils_FsPath.h"
+#include "xtream/VodInfoCommon.h"
 
 #include <wx/filename.h>
 #include <wx/wxsqlite3.h>
@@ -27,7 +27,7 @@ namespace xtream {
 
 namespace {
 
-constexpr int kCurrentSchemaVersion = 2;
+constexpr int kCurrentSchemaVersion = 3;
 // SQLITE_OPEN_NOFOLLOW (SQLite 3.31+) используем числовое значение напрямую.
 constexpr int kWxOpenNofollow = 0x01000000;
 
@@ -218,7 +218,9 @@ bool XtreamDatabase::Open(const wxString &configDir, const std::string &uuid) {
       return false;
     }
 
-    if (userVersion < kCurrentSchemaVersion) {
+    const int initialUserVersion = userVersion;
+
+    if (userVersion < 2) {
       if (!CreateSchemaV1(/*inTransaction=*/true)) {
         try {
           m_impl->writeDb.ExecuteUpdate("ROLLBACK");
@@ -228,8 +230,25 @@ bool XtreamDatabase::Open(const wxString &configDir, const std::string &uuid) {
         Close();
         return false;
       }
+      userVersion = 2;
+    }
+
+    if (userVersion < 3) {
+      if (!MigrateV2ToV3(/*inTransaction=*/true)) {
+        try {
+          m_impl->writeDb.ExecuteUpdate("ROLLBACK");
+        } catch (...) {
+        }
+        LOG_ERROR("XtreamDatabase: failed to migrate schema v2 -> v3");
+        Close();
+        return false;
+      }
+      userVersion = 3;
+    }
+
+    if (userVersion != initialUserVersion) {
       m_impl->writeDb.ExecuteUpdate(
-          wxString::Format("PRAGMA user_version = %d", kCurrentSchemaVersion));
+          wxString::Format("PRAGMA user_version = %d", userVersion));
     }
 
     m_impl->writeDb.ExecuteUpdate("COMMIT");
@@ -491,6 +510,51 @@ bool XtreamDatabase::CreateSchemaV1(bool inTransaction) {
     return false;
   } catch (...) {
     LOG_ERROR("XtreamDatabase::CreateSchemaV1: unknown exception");
+    return false;
+  }
+}
+
+bool XtreamDatabase::MigrateV2ToV3(bool inTransaction) {
+  if (!inTransaction) {
+    LOG_ERROR("XtreamDatabase::MigrateV2ToV3: called outside transaction");
+    return false;
+  }
+
+  Database &db = m_impl->writeDb;
+
+  try {
+    // PRAGMA-проверка защищает от повторного ALTER, если предыдущая
+    // попытка упала после ALTER но до COMMIT.
+    bool hasYear = false;
+    {
+      Statement stmt = db.PrepareStatement("PRAGMA table_info(vod_streams)");
+      StatementGuard guard(stmt);
+      ResultSet rs = stmt.ExecuteQuery();
+      while (rs.NextRow()) {
+        const std::string col = std::string(rs.GetString(1).utf8_str().data());
+        if (col == "year") {
+          hasYear = true;
+          break;
+        }
+      }
+    }
+
+    if (!hasYear) {
+      db.ExecuteUpdate("ALTER TABLE vod_streams "
+                       "ADD COLUMN year TEXT NOT NULL DEFAULT ''");
+      LOG_INFO("XtreamDatabase: migrated schema v2 -> v3 "
+               "(vod_streams.year added)");
+    }
+    return true;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::MigrateV2ToV3: %s",
+              e.GetMessage().utf8_str().data());
+    return false;
+  } catch (const std::exception &e) {
+    LOG_ERROR("XtreamDatabase::MigrateV2ToV3: %s", e.what());
+    return false;
+  } catch (...) {
+    LOG_ERROR("XtreamDatabase::MigrateV2ToV3: unknown exception");
     return false;
   }
 }
@@ -949,14 +1013,16 @@ bool XtreamDatabase::InsertVodStreams(int categoryId,
     Statement insStream = db.PrepareStatement(
         "INSERT INTO vod_streams "
         "(stream_id, name, name_lower, stream_icon, rating, rating_5based, "
-        " added, container_extension, custom_sid) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        " added, container_extension, custom_sid, year) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(stream_id) DO UPDATE SET "
         "name = excluded.name, name_lower = excluded.name_lower, "
         "stream_icon = excluded.stream_icon, rating = excluded.rating, "
         "rating_5based = excluded.rating_5based, added = excluded.added, "
         "container_extension = excluded.container_extension, "
-        "custom_sid = excluded.custom_sid");
+        "custom_sid = excluded.custom_sid, "
+        "year = CASE WHEN excluded.year != '' "
+        "            THEN excluded.year ELSE vod_streams.year END");
     StatementGuard guardStream(insStream);
 
     Statement insMap = db.PrepareStatement(
@@ -985,6 +1051,7 @@ bool XtreamDatabase::InsertVodStreams(int categoryId,
       insStream.Bind(7, wxLongLong(s.added));
       insStream.Bind(8, U8(s.containerExt));
       insStream.Bind(9, U8(s.customSid));
+      insStream.Bind(10, U8(s.year));
       insStream.ExecuteUpdate();
       insStream.Reset();
 
@@ -1032,7 +1099,7 @@ XtreamDatabase::GetVodPage(int categoryId, int64_t afterStreamId,
     Statement stmt = db.PrepareStatement(
         "SELECT s.stream_id, s.name, s.name_lower, s.stream_icon, "
         "       s.rating, s.rating_5based, s.added, "
-        "       s.container_extension, s.custom_sid "
+        "       s.container_extension, s.custom_sid, s.year "
         "FROM vod_streams s "
         "JOIN vod_category_map m ON s.stream_id = m.stream_id "
         "WHERE m.category_id = ? AND s.stream_id > ? "
@@ -1053,6 +1120,7 @@ XtreamDatabase::GetVodPage(int categoryId, int64_t afterStreamId,
       s.added = rs.GetInt64(6).GetValue();
       s.containerExt = std::string(rs.GetString(7).utf8_str().data());
       s.customSid = std::string(rs.GetString(8).utf8_str().data());
+      s.year = std::string(rs.GetString(9).utf8_str().data());
       out.push_back(std::move(s));
     }
     return out;
@@ -1110,7 +1178,7 @@ XtreamDatabase::GetAllVodPage(int64_t afterStreamId, int limit) const {
     Statement stmt =
         db.PrepareStatement("SELECT stream_id, name, name_lower, stream_icon, "
                             "       rating, rating_5based, added, "
-                            "       container_extension, custom_sid "
+                            "       container_extension, custom_sid, year "
                             "FROM vod_streams "
                             "WHERE stream_id > ? "
                             "ORDER BY stream_id LIMIT ?");
@@ -1129,6 +1197,7 @@ XtreamDatabase::GetAllVodPage(int64_t afterStreamId, int limit) const {
       s.added = rs.GetInt64(6).GetValue();
       s.containerExt = std::string(rs.GetString(7).utf8_str().data());
       s.customSid = std::string(rs.GetString(8).utf8_str().data());
+      s.year = std::string(rs.GetString(9).utf8_str().data());
       out.push_back(std::move(s));
     }
     return out;
@@ -1185,12 +1254,31 @@ bool XtreamDatabase::InsertVodInfo(int64_t streamId,
     stmt.Bind(2, U8(infoJson));
     stmt.Bind(3, wxLongLong(fetchedAt));
     stmt.ExecuteUpdate();
-    return true;
   } catch (const wxSQLite3::Exception &e) {
     LOG_ERROR("XtreamDatabase::InsertVodInfo: %s",
               e.GetMessage().utf8_str().data());
     return false;
   }
+
+  // Backfill vod_streams.year, если ещё не заполнен из get_vod_streams.
+  // Best-effort: ошибка не откатывает успешную запись vod_info.
+  const std::string year = ExtractYearFromInfoJson(infoJson);
+  if (!year.empty()) {
+    try {
+      Statement upd = db.PrepareStatement(
+          "UPDATE vod_streams SET year = ? "
+          "WHERE stream_id = ? AND (year IS NULL OR year = '')");
+      StatementGuard updGuard(upd);
+      upd.Bind(1, U8(year));
+      upd.Bind(2, wxLongLong(streamId));
+      upd.ExecuteUpdate();
+    } catch (const wxSQLite3::Exception &e) {
+      LOG_WARN("XtreamDatabase::InsertVodInfo: year backfill failed: %s",
+               e.GetMessage().utf8_str().data());
+    }
+  }
+
+  return true;
 }
 
 std::string XtreamDatabase::GetVodInfo(int64_t streamId) const {
@@ -1854,7 +1942,7 @@ XtreamDatabase::SearchVod(const std::string &queryLower, int limit) const {
     const std::string pattern = "%" + EscapeLikePattern(queryLower) + "%";
     Statement stmt = db.PrepareStatement(
         "SELECT stream_id, name, name_lower, stream_icon, rating, "
-        "       rating_5based, added, container_extension, custom_sid "
+        "       rating_5based, added, container_extension, custom_sid, year "
         "FROM vod_streams WHERE name_lower LIKE ? ESCAPE '\\' "
         "ORDER BY added DESC LIMIT ?");
     StatementGuard guard(stmt);
@@ -1959,7 +2047,7 @@ XtreamDatabase::GetRecentlyAddedVod(int limit) const {
   try {
     Statement stmt = db.PrepareStatement(
         "SELECT stream_id, name, name_lower, stream_icon, rating, "
-        "       rating_5based, added, container_extension, custom_sid "
+        "       rating_5based, added, container_extension, custom_sid, year "
         "FROM vod_streams ORDER BY added DESC LIMIT ?");
     StatementGuard guard(stmt);
     stmt.Bind(1, limit);
@@ -1975,6 +2063,7 @@ XtreamDatabase::GetRecentlyAddedVod(int limit) const {
       s.added = rs.GetInt64(6).GetValue();
       s.containerExt = std::string(rs.GetString(7).utf8_str().data());
       s.customSid = std::string(rs.GetString(8).utf8_str().data());
+      s.year = std::string(rs.GetString(9).utf8_str().data());
       out.push_back(std::move(s));
     }
     return out;
@@ -2053,7 +2142,7 @@ XtreamDatabase::VodStream XtreamDatabase::GetVod(int64_t streamId) const {
   try {
     Statement stmt = db.PrepareStatement(
         "SELECT stream_id, name, name_lower, stream_icon, rating, "
-        "       rating_5based, added, container_extension, custom_sid "
+        "       rating_5based, added, container_extension, custom_sid, year "
         "FROM vod_streams WHERE stream_id = ?");
     StatementGuard guard(stmt);
     stmt.Bind(1, wxLongLong(streamId));
@@ -2068,6 +2157,7 @@ XtreamDatabase::VodStream XtreamDatabase::GetVod(int64_t streamId) const {
       s.added = rs.GetInt64(6).GetValue();
       s.containerExt = std::string(rs.GetString(7).utf8_str().data());
       s.customSid = std::string(rs.GetString(8).utf8_str().data());
+      s.year = std::string(rs.GetString(9).utf8_str().data());
     }
     return s;
   } catch (const wxSQLite3::Exception &e) {
@@ -2218,14 +2308,16 @@ bool XtreamDatabase::UpsertVodBatch(int categoryId,
     Statement insStream = db.PrepareStatement(
         "INSERT INTO vod_streams "
         "(stream_id, name, name_lower, stream_icon, rating, rating_5based, "
-        " added, container_extension, custom_sid) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        " added, container_extension, custom_sid, year) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(stream_id) DO UPDATE SET "
         "name = excluded.name, name_lower = excluded.name_lower, "
         "stream_icon = excluded.stream_icon, rating = excluded.rating, "
         "rating_5based = excluded.rating_5based, added = excluded.added, "
         "container_extension = excluded.container_extension, "
-        "custom_sid = excluded.custom_sid");
+        "custom_sid = excluded.custom_sid, "
+        "year = CASE WHEN excluded.year != '' "
+        "            THEN excluded.year ELSE vod_streams.year END");
     StatementGuard guardStream(insStream);
 
     Statement insMap = db.PrepareStatement(
@@ -2254,6 +2346,7 @@ bool XtreamDatabase::UpsertVodBatch(int categoryId,
       insStream.Bind(7, wxLongLong(s.added));
       insStream.Bind(8, U8(s.containerExt));
       insStream.Bind(9, U8(s.customSid));
+      insStream.Bind(10, U8(s.year));
       insStream.ExecuteUpdate();
       insStream.Reset();
 
@@ -2313,14 +2406,16 @@ bool XtreamDatabase::UpsertVodBatchAll(const std::vector<VodStream> &batch,
     Statement insStream = db.PrepareStatement(
         "INSERT INTO vod_streams "
         "(stream_id, name, name_lower, stream_icon, rating, rating_5based, "
-        " added, container_extension, custom_sid) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        " added, container_extension, custom_sid, year) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(stream_id) DO UPDATE SET "
         "name = excluded.name, name_lower = excluded.name_lower, "
         "stream_icon = excluded.stream_icon, rating = excluded.rating, "
         "rating_5based = excluded.rating_5based, added = excluded.added, "
         "container_extension = excluded.container_extension, "
-        "custom_sid = excluded.custom_sid");
+        "custom_sid = excluded.custom_sid, "
+        "year = CASE WHEN excluded.year != '' "
+        "            THEN excluded.year ELSE vod_streams.year END");
     StatementGuard guardStream(insStream);
 
     Statement insMap = db.PrepareStatement(
@@ -2348,6 +2443,7 @@ bool XtreamDatabase::UpsertVodBatchAll(const std::vector<VodStream> &batch,
       insStream.Bind(7, wxLongLong(s.added));
       insStream.Bind(8, U8(s.containerExt));
       insStream.Bind(9, U8(s.customSid));
+      insStream.Bind(10, U8(s.year));
       insStream.ExecuteUpdate();
       insStream.Reset();
 
@@ -2614,7 +2710,7 @@ XtreamDatabase::GetVodByList(ListType type, int limit) const {
     Statement stmt = db.PrepareStatement(
         "SELECT s.stream_id, s.name, s.name_lower, s.stream_icon, "
         "       s.rating, s.rating_5based, s.added, "
-        "       s.container_extension, s.custom_sid "
+        "       s.container_extension, s.custom_sid, s.year "
         "FROM vod_streams s "
         "INNER JOIN user_lists l "
         "  ON l.media_key = 'vod:' || s.stream_id "

@@ -82,6 +82,21 @@ InfoFields ParseInfoJson(const std::string &json) {
   return fields;
 }
 
+std::string ExtractYearFromInfoJson(const std::string &json) {
+  if (json.empty())
+    return std::string();
+
+  rapidjson::Document d;
+  if (d.Parse(json.c_str()).HasParseError() || !d.IsObject())
+    return std::string();
+
+  const rapidjson::Value *info = &d;
+  if (d.HasMember("info") && d["info"].IsObject())
+    info = &d["info"];
+
+  return ReadYear(*info);
+}
+
 wxString NormalizeTrailerUrl(const std::string &idOrUrl) {
   if (idOrUrl.empty())
     return wxString();

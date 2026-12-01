@@ -29,4 +29,7 @@ InfoFields ParseInfoJson(const std::string &json);
 // https://www.youtube.com/watch?v=<id>.
 wxString NormalizeTrailerUrl(const std::string &idOrUrl);
 
+// Год из info: year → releasedate[:4]. Пустая строка при отсутствии.
+// Используется XtreamDatabase::InsertVodInfo для backfill vod_streams.year.
+std::string ExtractYearFromInfoJson(const std::string &json);
 } // namespace xtream

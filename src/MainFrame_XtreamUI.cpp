@@ -54,6 +54,20 @@ int64_t ParseVodMediaKey(const std::string &key) {
   }
 }
 
+// VOD: VodStream::year — std::string (из SAX: "2024"/"2024-05-01"/"").
+// PosterItem::releaseYear — int. Пусто/невалид → 0 (не показывать).
+int ParseYearToInt(const std::string &s) {
+  if (s.empty())
+    return 0;
+  try {
+    const int y = std::stoi(s);
+    if (y > 0)
+      return y;
+  } catch (...) {
+  }
+  return 0;
+}
+
 } // namespace
 
 void MainFrame::EnsureMoviesPanel() {
@@ -372,6 +386,7 @@ void MainFrame::LoadVodPage(bool reset) {
     item.name = v.name;
     item.posterUrl = v.posterUrl;
     item.rating = v.rating;
+    item.releaseYear = ParseYearToInt(v.year);
     item.added = v.added;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -827,6 +842,7 @@ void MainFrame::LoadMoviesFavorites() {
     item.name = v.name;
     item.posterUrl = v.posterUrl;
     item.rating = v.rating;
+    item.releaseYear = ParseYearToInt(v.year);
     item.added = v.added;
     item.isFavorite = true;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -873,6 +889,7 @@ void MainFrame::LoadMoviesWatchlist() {
     item.name = v.name;
     item.posterUrl = v.posterUrl;
     item.rating = v.rating;
+    item.releaseYear = ParseYearToInt(v.year);
     item.added = v.added;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = true;
@@ -1089,6 +1106,7 @@ void MainFrame::ApplyMoviesSearch(const std::string &queryLower) {
     item.name = v.name;
     item.posterUrl = v.posterUrl;
     item.rating = v.rating;
+    item.releaseYear = ParseYearToInt(v.year);
     item.added = v.added;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1147,6 +1165,7 @@ void MainFrame::LoadMoviesRecentlyAdded() {
     item.name = v.name;
     item.posterUrl = v.posterUrl;
     item.rating = v.rating;
+    item.releaseYear = ParseYearToInt(v.year);
     item.added = v.added;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;

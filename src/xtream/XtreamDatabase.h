@@ -71,6 +71,7 @@ public:
     std::string containerExt;
     std::string customSid;
     int categoryId = 0;
+    std::string year;
   };
 
     // ---- Series ----
@@ -312,6 +313,7 @@ public:
 
 private:
   bool CreateSchemaV1(bool inTransaction);
+  bool MigrateV2ToV3(bool inTransaction);
 
   struct Impl;
   std::unique_ptr<Impl> m_impl;
