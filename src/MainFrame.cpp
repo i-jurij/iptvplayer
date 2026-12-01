@@ -591,8 +591,6 @@ void MainFrame::SaveXtreamContext(int pageIndex) {
 }
 
 void MainFrame::HandleActivePageChanged(int sel) {
-  RestorePanelState(sel);
-
   if (sel == m_videoPageIdx) HandleVideoPageChanged(sel);
   else if (sel == m_channelsPageIdx) HandleChannelPageChanged(sel);
   else if (sel == m_favoritesPageIdx) HandleFavPageChanged(sel);
@@ -605,26 +603,6 @@ void MainFrame::HandleActivePageChanged(int sel) {
     SetStatusText("", 1);
   }
   ToggleHeaderGroup(sel);
-}
-
-void MainFrame::RestorePanelState(int pageIndex) {
-  auto *cfg = getConfigManager();
-  if (!cfg) return;
-
-  if (pageIndex == m_channelsPageIdx) {
-    std::string mode = cfg->getSetting("channels_view_mode", "list");
-    m_startInGrid = (mode == "grid");
-  }
-  else if (pageIndex == m_favoritesPageIdx) {
-    std::string mode = cfg->getSetting("favorites_view_mode", "list");
-    m_startInGrid = (mode == "grid");
-  }
-  // Movies/Series: контекст восстанавливается ОДИН раз за сессию в
-  // HandleMoviesPageChanged / HandleSeriesPageChanged под флагами
-  // m_moviesRestorePending / m_seriesRestorePending. Здесь НЕ вызываем
-  // RestoreXContext(): иначе при каждом возврате на вкладку in-session
-  // состояние (level/mode/sort) перезаписывается значением из конфига,
-  // сохранённым при закрытии. Это и был корневой баг.
 }
 
 void MainFrame::FocusCurrentSearch() {

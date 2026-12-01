@@ -386,7 +386,6 @@ private:
   void HandleFavPageChanged(int sel);
   void HandlePlaylistPageChanged(int sel);
   void HandleVideoPageChanged(int sel);
-  void RestorePanelState(int pageIndex);
   void SaveXtreamContext(int pageIndex);
 
   // ----------------------------------------------------------------
