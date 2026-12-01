@@ -216,14 +216,17 @@ void VodInfoMovies::SetVod(const xtream::XtreamDatabase::VodStream &vod,
   const xtream::InfoFields fields = xtream::ParseInfoJson(infoJson);
 
   // ★ rating · year · genre
+  // Year: fields.year (info) → vod.year (из get_vod_streams/backfill).
   wxString info;
   const double rating = fields.rating > 0.0 ? fields.rating : vod.rating;
+  const std::string year =
+      !fields.year.empty() ? fields.year : vod.year;
   if (rating > 0.0)
     info = wxString::Format("\xE2\x98\x85 %.1f", rating);
-  if (!fields.year.empty()) {
+  if (!year.empty()) {
     if (!info.IsEmpty())
       info += " \xC2\xB7 ";
-    info += Str(fields.year);
+    info += Str(year);
   }
   if (!fields.genre.empty()) {
     if (!info.IsEmpty())

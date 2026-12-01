@@ -2,6 +2,7 @@
 
 #include <rapidjson/document.h>
 
+#include <cctype>
 #include <string>
 
 namespace xtream {
@@ -36,12 +37,52 @@ double GetDouble(const rapidjson::Value &v, const char *key) {
 }
 
 std::string ReadYear(const rapidjson::Value &v) {
-  std::string y = GetStr(v, "year");
-  if (!y.empty())
-    return y;
-  const std::string rd = GetStr(v, "releasedate");
-  if (rd.size() >= 4)
-    return rd.substr(0, 4);
+  if (!v.IsObject())
+    return std::string();
+
+  // year: строка или число. Если строка длиннее 4 и начинается
+  // с 4 цифр — берём первые 4 (провайдеры иногда кладут сюда дату).
+  if (v.HasMember("year")) {
+    const auto &y = v["year"];
+    std::string s;
+    if (y.IsString())
+      s = y.GetString();
+    else if (y.IsInt())
+      s = std::to_string(y.GetInt());
+    else if (y.IsUint())
+      s = std::to_string(y.GetUint());
+    else if (y.IsInt64())
+      s = std::to_string(y.GetInt64());
+    else if (y.IsUint64())
+      s = std::to_string(y.GetUint64());
+
+    if (!s.empty()) {
+      const bool datePrefix =
+          s.size() > 4 &&
+          std::isdigit(static_cast<unsigned char>(s[0])) &&
+          std::isdigit(static_cast<unsigned char>(s[1])) &&
+          std::isdigit(static_cast<unsigned char>(s[2])) &&
+          std::isdigit(static_cast<unsigned char>(s[3]));
+      return datePrefix ? s.substr(0, 4) : s;
+    }
+  }
+
+  // releasedate / releaseDate / release_date: "YYYY-…" → первые 4.
+  for (const char *k : {"releasedate", "releaseDate", "release_date"}) {
+    if (!v.HasMember(k))
+      continue;
+    const auto &rd = v[k];
+    std::string s;
+    if (rd.IsString())
+      s = rd.GetString();
+    else if (rd.IsInt())
+      s = std::to_string(rd.GetInt());
+    else if (rd.IsInt64())
+      s = std::to_string(rd.GetInt64());
+    if (s.size() >= 4)
+      return s.substr(0, 4);
+  }
+
   return std::string();
 }
 } // namespace

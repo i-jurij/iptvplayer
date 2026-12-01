@@ -400,12 +400,19 @@ public:
       m_current.customSid = val;
       break;
     case Field::Year:
-      m_current.year = val;
+    case Field::ReleaseDate: {
+      // Провайдеры кладут сюда и "2024", и "2024-05-01", и "2024-05-01 00:00:00".
+      // Берём первые 4 символа, если это цифры — иначе оставляем как есть
+      // (пусть остаётся шанс, что значение всё-таки валидный год).
+      if (val.size() > 4 && val[0] >= '0' && val[0] <= '9' &&
+          val[1] >= '0' && val[1] <= '9' && val[2] >= '0' && val[2] <= '9' &&
+          val[3] >= '0' && val[3] <= '9') {
+        m_current.year = val.substr(0, 4);
+      } else {
+        m_current.year = val;
+      }
       break;
-    case Field::ReleaseDate:
-      m_current.year =
-          (val.size() >= 4) ? val.substr(0, 4) : val;
-      break;
+    }
     case Field::StreamId:
     case Field::Added:
     case Field::CategoryId: {
