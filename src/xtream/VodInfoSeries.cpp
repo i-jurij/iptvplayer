@@ -79,7 +79,7 @@ void VodInfoSeries::BuildUi() {
 
   m_playBtn =
       new wxButton(m_scroll, wxID_ANY,
-                   wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Watch S1E1"));
+                   wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Watch S1 E1"));
   m_playBtn->Bind(wxEVT_BUTTON, &VodInfoSeries::OnPlayClicked, this);
   btnRow->Add(m_playBtn, 0, wxRIGHT, FromDIP(8));
 
@@ -146,7 +146,7 @@ void VodInfoSeries::Clear() {
   m_seasonEpisodeText->SetLabel("");
   m_genreText->SetLabel("");
   m_genreText->Hide();
-  m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Watch S1E1"));
+  m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") + _U("Watch S1 E1"));
   m_playBtn->Disable();
   m_seasonsBtn->Disable();
   m_directorText->SetLabel("");
@@ -279,16 +279,16 @@ void VodInfoSeries::ApplyInfoFields(const xtream::InfoFields &fields) {
 void VodInfoSeries::RefreshPlayButtonLabel() {
   if (m_seriesId <= 0) {
     m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") +
-                        _U("Watch S1E1"));
+                        _U("Watch S1 E1"));
     return;
   }
   if (m_resume.hasResume) {
     m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") +
-                        wxString::Format(_U("Continue S%dE%d"),
+                        wxString::Format(_U("Continue S%d E%d"),
                                          m_resume.season, m_resume.episode));
   } else {
     m_playBtn->SetLabel(wxString::FromUTF8("\xE2\x96\xB6 ") +
-                        _U("Watch S1E1"));
+                        _U("Watch S1 E1"));
   }
 }
 
