@@ -355,22 +355,25 @@ void VodInfoSeries::OnSize(wxSizeEvent &evt) {
   RewrapTexts();
 }
 
+// Helper: wrap text to fit within maxWidth, return required height.
 void VodInfoSeries::RewrapTexts() {
   if (!m_scroll)
     return;
-  const int w = m_scroll->GetClientSize().GetWidth() - FromDIP(20);
-  if (w < FromDIP(80))
+
+  const int clientW = m_scroll->GetClientSize().GetWidth();
+  if (clientW <= 0)
     return;
 
-  if (m_plotText && m_plotText->IsShown())
-    m_plotText->Wrap(w);
-  if (m_castText && m_castText->IsShown())
-    m_castText->Wrap(w);
-  if (m_directorText && m_directorText->IsShown())
-    m_directorText->Wrap(w);
-  if (m_genreText && m_genreText->IsShown())
-    m_genreText->Wrap(w);
+  const int maxWidth = clientW - FromDIP(20) - FromDIP(4); // left + right margins
+  if (maxWidth < FromDIP(80))
+    return;
 
+  xtream::WrapTextToSizer(m_plotText, maxWidth);
+  xtream::WrapTextToSizer(m_castText, maxWidth);
+  xtream::WrapTextToSizer(m_directorText, maxWidth);
+  xtream::WrapTextToSizer(m_genreText, maxWidth);
+
+  m_scroll->Layout();
   m_scroll->FitInside();
 }
 

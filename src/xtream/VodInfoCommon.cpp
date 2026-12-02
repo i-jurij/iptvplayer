@@ -2,6 +2,8 @@
 
 #include <rapidjson/document.h>
 
+#include <wx/tokenzr.h>
+
 #include <cctype>
 #include <string>
 
@@ -145,6 +147,74 @@ wxString NormalizeTrailerUrl(const std::string &idOrUrl) {
     return wxString::FromUTF8(idOrUrl);
   return wxString::FromUTF8(
       std::string("https://www.youtube.com/watch?v=") + idOrUrl);
+}
+
+int WrapTextToSizer(wxStaticText *ctrl, int maxWidth) {
+  if (!ctrl || !ctrl->IsShown())
+    return 0;
+
+  const wxString text = ctrl->GetLabel();
+  if (text.IsEmpty())
+    return 0;
+
+  // Reset wrap to unlimited first.
+  ctrl->Wrap(-1);
+  ctrl->Layout();
+
+  // Measure single-line extent.
+  wxCoord singleW = 0, singleH = 0;
+  ctrl->GetTextExtent(text, &singleW, &singleH);
+
+  if (singleW <= maxWidth) {
+    // Fits in one line — restore wrap and let sizer handle it.
+    ctrl->Wrap(maxWidth);
+    ctrl->Fit();
+    return singleH;
+  }
+
+  // Manual word-wrap: split into lines by spaces.
+  wxString line;
+  wxCoord lineW = 0;
+  int lines = 0;
+
+  const auto flushLine = [&]() {
+    if (!line.IsEmpty()) {
+      wxCoord lw = 0, lh = 0;
+      ctrl->GetTextExtent(line, &lw, &lh);
+      lineW = std::max(lineW, lw);
+      lines++;
+      line.Clear();
+    }
+  };
+
+  // Tokenize by spaces.
+  wxStringTokenizer tokenizer(text, " \t\n\r", wxTOKEN_STRTOK);
+  while (tokenizer.HasMoreTokens()) {
+    const wxString word = tokenizer.GetNextToken();
+    wxCoord tw = 0, th = 0;
+    ctrl->GetTextExtent(word, &tw, &th);
+
+    if (lineW + tw > maxWidth && !line.IsEmpty()) {
+      flushLine();
+    }
+
+    if (line.IsEmpty()) {
+      // Word alone exceeds maxWidth — force it.
+      line = word;
+      lineW = tw;
+    } else {
+      line += " " + word;
+      lineW += tw;
+    }
+  }
+  flushLine();
+
+  // Set minimum size to the wrapped dimensions.
+  ctrl->SetMinSize(wxSize(maxWidth, lines * singleH));
+  ctrl->Wrap(maxWidth);
+  ctrl->Fit();
+
+  return lines * singleH;
 }
 
 } // namespace xtream

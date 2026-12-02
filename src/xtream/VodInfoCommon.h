@@ -2,9 +2,14 @@
 
 #include <string>
 
+#include <wx/stattext.h>
 #include <wx/string.h>
 
 namespace xtream {
+
+// Word-wrap a wxStaticText to fit within maxWidth, set its min size,
+// and return the estimated wrapped height in DIP units.
+int WrapTextToSizer(wxStaticText *ctrl, int maxWidth);
 
 // Общие поля info-блока, извлекаемые из get_vod_info / get_series_info.
 // duration и episodeRunTime заполняются независимо (не подменяют друг
