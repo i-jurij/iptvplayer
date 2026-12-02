@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr long kWriteIntervalMs = 30000;
+constexpr long kWriteIntervalMs = 15000;
 constexpr double kMinPositionSec = 10.0;
 
 } // namespace
