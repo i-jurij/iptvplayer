@@ -474,14 +474,6 @@ void MainFrame::PlayChannel(const Channel &ch, double startPosition,
       return;
     }
 
-    auto state = m_videoPanel->m_playerController->GetState();
-    if (state != PlayerState::Playing) {
-      LOG_DEBUG("PlayChannel::CallAfter: player not Playing (state=%d), "
-                "skipping showPanel",
-                (int)state);
-      return;
-    }
-
     // Показываем панель Video и синхронно обновляем UI
     showPanel(m_videoPanel);
     if (m_btnVideo) {
