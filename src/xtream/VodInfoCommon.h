@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include <wx/bitmap.h>
+#include <wx/gdicmn.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
 
@@ -37,4 +39,8 @@ wxString NormalizeTrailerUrl(const std::string &idOrUrl);
 // Год из info: year → releasedate[:4]. Пустая строка при отсутствии.
 // Используется XtreamDatabase::InsertVodInfo для backfill vod_streams.year.
 std::string ExtractYearFromInfoJson(const std::string &json);
+// Fallback постера: системный фон + первая буква названия по центру.
+// Пустое name → только фон. Используется VodInfoMovies/VodInfoSeries,
+// когда картинки нет, она грузится или постеры отключены.
+wxBitmap MakePosterFallback(const wxSize &size, const wxString &name);
 } // namespace xtream

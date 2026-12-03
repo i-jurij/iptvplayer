@@ -306,14 +306,21 @@ void VodInfoMovies::ApplyInfoFields(const xtream::InfoFields &fields) {
 }
 
 void VodInfoMovies::UpdatePoster() {
+  const wxSize sz(FromDIP(kPosterW), FromDIP(kPosterH));
+
+  // Fallback сразу — останется на экране, если картинки нет/не грузится.
+  wxString name = m_titleText ? m_titleText->GetLabel() : wxString();
+  if (name == _U("(Untitled)"))
+    name.clear();
+  m_posterBitmap = xtream::MakePosterFallback(sz, name);
+  m_poster->SetBitmap(m_posterBitmap);
+
   if (m_posterUrl.empty() || m_playlistName.empty() || m_streamId <= 0 ||
       !PostersAllowedByOwner(this)) {
-    m_poster->SetBitmap(wxBitmap());
-    return;
+    return; // fallback остаётся
   }
 
   const wxColour bg = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-  const wxSize sz(FromDIP(kPosterW), FromDIP(kPosterH));
   const double cs = GetContentScale(this);
   const int physW = std::max(1, static_cast<int>(std::round(sz.x * cs)));
   const int physH = std::max(1, static_cast<int>(std::round(sz.y * cs)));
@@ -332,26 +339,24 @@ void VodInfoMovies::UpdatePoster() {
       m_poster->SetBitmap(m_posterBitmap);
       return;
     }
-    // Fallback: cached валиден, но ConvertToImage вернул невалидный образ.
-    // Показываем bitmap напрямую (размер уже совпадает — он в ключе).
     m_posterBitmap = *cached;
     m_poster->SetBitmap(m_posterBitmap);
     Layout();
     return;
   }
 
-  m_poster->SetBitmap(wxBitmap());
-
   LogoCache::GetPosterAsync(
       m_playlistName, mediaKey, m_posterUrl, physW, physH, bg,
-      [this, sz](LogoCache::LogoBitmapPtr bmp) {
+      [this, sz, streamId = m_streamId](LogoCache::LogoBitmapPtr bmp) {
         if (this->IsBeingDeleted())
           return;
+        if (m_streamId != streamId)
+          return; // пользователь уже выбрал другой фильм
         if (!bmp || !bmp->IsOk())
-          return;
+          return; // fallback остаётся
         wxImage img = bmp->ConvertToImage();
         if (!img.IsOk())
-          return;
+          return; // fallback остаётся
         img.Rescale(sz.x, sz.y, wxIMAGE_QUALITY_HIGH);
         m_posterBitmap = wxBitmap(img);
         m_poster->SetBitmap(m_posterBitmap);

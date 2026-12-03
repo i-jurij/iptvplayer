@@ -2,8 +2,12 @@
 
 #include <rapidjson/document.h>
 
+#include <wx/dcmemory.h>
+#include <wx/font.h>
+#include <wx/settings.h>
 #include <wx/tokenzr.h>
 
+#include <algorithm>
 #include <cctype>
 #include <string>
 
@@ -215,6 +219,28 @@ int WrapTextToSizer(wxStaticText *ctrl, int maxWidth) {
   ctrl->Fit();
 
   return lines * singleH;
+}
+
+wxBitmap MakePosterFallback(const wxSize &size, const wxString &name) {
+  wxBitmap bmp(size.x, size.y);
+  wxMemoryDC mdc(bmp);
+
+  mdc.SetPen(*wxTRANSPARENT_PEN);
+  mdc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+  mdc.DrawRectangle(0, 0, size.x, size.y);
+
+  const wxString firstChar = name.Left(1).Upper();
+  if (!firstChar.IsEmpty()) {
+    const int px = std::max(1, size.x / 4);
+    mdc.SetFont(wxFontInfo(wxSize(0, px)).Bold());
+    mdc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+    wxCoord tw = 0, th = 0;
+    mdc.GetTextExtent(firstChar, &tw, &th);
+    mdc.DrawText(firstChar, (size.x - tw) / 2, (size.y - th) / 2);
+  }
+
+  mdc.SelectObject(wxNullBitmap);
+  return bmp;
 }
 
 } // namespace xtream

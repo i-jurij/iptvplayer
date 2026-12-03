@@ -293,14 +293,20 @@ void VodInfoSeries::RefreshPlayButtonLabel() {
 }
 
 void VodInfoSeries::UpdatePoster() {
+  const wxSize sz(FromDIP(kPosterW), FromDIP(kPosterH));
+
+  wxString name = m_titleText ? m_titleText->GetLabel() : wxString();
+  if (name == _U("(Untitled)"))
+    name.clear();
+  m_posterBitmap = xtream::MakePosterFallback(sz, name);
+  m_poster->SetBitmap(m_posterBitmap);
+
   if (m_posterUrl.empty() || m_playlistName.empty() || m_seriesId <= 0 ||
       !PostersAllowedByOwner(this)) {
-    m_poster->SetBitmap(wxBitmap());
     return;
   }
 
   const wxColour bg = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE);
-  const wxSize sz(FromDIP(kPosterW), FromDIP(kPosterH));
   const double cs = GetContentScale(this);
   const int physW = std::max(1, static_cast<int>(std::round(sz.x * cs)));
   const int physH = std::max(1, static_cast<int>(std::round(sz.y * cs)));
@@ -325,13 +331,13 @@ void VodInfoSeries::UpdatePoster() {
     return;
   }
 
-  m_poster->SetBitmap(wxBitmap());
-
   LogoCache::GetPosterAsync(
       m_playlistName, mediaKey, m_posterUrl, physW, physH, bg,
-      [this, sz](LogoCache::LogoBitmapPtr bmp) {
+      [this, sz, seriesId = m_seriesId](LogoCache::LogoBitmapPtr bmp) {
         if (this->IsBeingDeleted())
           return;
+        if (m_seriesId != seriesId)
+          return; // пользователь уже выбрал другой сериал
         if (!bmp || !bmp->IsOk())
           return;
         wxImage img = bmp->ConvertToImage();
