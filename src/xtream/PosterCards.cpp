@@ -455,10 +455,14 @@ void PosterCards::RenderTile(size_t index) {
   mdc.DrawText(title, (posterW - tw) / 2, titleY + (titleH - th) / 2);
 
   // Rating overlay at bottom of poster, centered.
-  if (item.rating > 0.0 || item.releaseYear > 0) {
+  // releaseYear < 0 — маркер «нет эпизодов» (сезоны, см. SeriesPanel):
+  // рисуем текстовую плашку вместо числа.
+  if (item.rating > 0.0 || item.releaseYear != 0) {
     // Build text: "★ 8.5 · 2024" or just "★ 8.5" or just "2024".
     wxString ratingText;
-    if (item.rating > 0.0 && item.releaseYear > 0)
+    if (item.releaseYear < 0)
+      ratingText = _U("No episodes");
+    else if (item.rating > 0.0 && item.releaseYear > 0)
       ratingText = wxString::Format(_U("\xE2\x98\x85 %.1f  \xC2\xB7  %d"),
                                     item.rating, item.releaseYear);
     else if (item.rating > 0.0)

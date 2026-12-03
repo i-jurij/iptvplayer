@@ -1130,7 +1130,14 @@ void SeriesPanel::PopulateSeasonsCards() {
       item.name = "Season " + std::to_string(s.seasonNumber);
     item.posterUrl = !s.coverUrl.empty() ? s.coverUrl : seriesCover;
 
+    // Сезон без эпизодов в кэше: панель отдала метаданные сезонов (постеры,
+    // episode_count), но файлов нет. Тот же запрос, что использует UI.
+    // releaseYear = -1 — маркер текстовой плашки (см. PosterCards.h).
+    if (db && db->GetEpisodes(m_currentSeriesId, s.seasonNumber).empty())
+      item.releaseYear = -1;
+
     const std::string favKey = "series:" + std::to_string(m_currentSeriesId);
+
     item.isFavorite = favSet.count(favKey) > 0;
     item.isWatchlist = watchSet.count(favKey) > 0;
 
