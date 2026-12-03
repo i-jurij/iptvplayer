@@ -359,23 +359,25 @@ void PosterCards::RenderTile(size_t index) {
       mdc.DrawBitmap(*cached, dx, dy, true);
       drewPoster = true;
     } else if (m_requestedPosters.insert(key).second) {
+      const int winId = GetId();
       LogoCache::GetPosterAsync(
           m_playlistName, mediaKey, item.posterUrl, physW, physH, posterBg,
-          [this, key, mediaKey](LogoCache::LogoBitmapPtr bmp) {
-            if (this->IsBeingDeleted())
-              return;
-            m_requestedPosters.erase(key);
-            if (!bmp || !bmp->IsOk())
-              return;
-            // SortItems/SetItems могли изменить порядок m_items между
-            // fetch и callback. Reverse-index (O(1)) — актуальный индекс
-            // по mediaKey.
-            auto it = m_mediaKeyToIndex.find(mediaKey);
-            if (it == m_mediaKeyToIndex.end())
-              return;
-            size_t idx = it->second;
-            RenderTile(idx);
-            MarkCardDirty(static_cast<int>(idx));
+          [winId, key, mediaKey](LogoCache::LogoBitmapPtr bmp) {
+            CallAfterSafeById(
+                winId, [key, mediaKey, bmp = std::move(bmp)](wxWindow *w) {
+                  auto *self = dynamic_cast<PosterCards *>(w);
+                  if (!self)
+                    return;
+                  self->m_requestedPosters.erase(key);
+                  if (!bmp || !bmp->IsOk())
+                    return;
+                  auto it = self->m_mediaKeyToIndex.find(mediaKey);
+                  if (it == self->m_mediaKeyToIndex.end())
+                    return;
+                  size_t idx = it->second;
+                  self->RenderTile(idx);
+                  self->MarkCardDirty(static_cast<int>(idx));
+                });
           },
           cs);
     }
