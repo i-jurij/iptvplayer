@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="A IPTV player with M3U playlist support, favorites, channel logos, and an Electronic Program Guide (EPG).">
+    <meta name="description" content="An IPTV player with M3U/M3U8, PLS, XSPF, ASX, JSON and Xtream Codes playlist support, favorites, channel logos, and an Electronic Program Guide (EPG).">
     <title>About — IPTV Player</title>
     <style>
         :root {
@@ -150,7 +150,7 @@
 
     <h1>IPTV Player</h1>
 
-    <p>A IPTV player with M3U playlist support, favorites, channel logos, and an Electronic Program Guide
+    <p>An IPTV player with M3U/M3U8 and Xtream Codes playlist support, favorites, channel logos, and an Electronic Program Guide
         (EPG).</p>
 
     <h2>Screenshots</h2>
@@ -174,7 +174,7 @@
     <h2>Features</h2>
 
     <ul>
-        <li><strong>Playlist management:</strong> add local/remote M3U playlists, edit, update, remove.</li>
+        <li><strong>Playlist management:</strong> add local/remote M3U/M3U8, PLS, XSPF, ASX, JSON playlists and Xtream Codes servers, edit, update, remove.</li>
         <li><strong>Channel views:</strong> list or grid (cards) with sorting and search.</li>
         <li><strong>Favorites:</strong> mark channels, view separately.</li>
         <li><strong>EPG (Electronic Program Guide):</strong>
@@ -191,9 +191,8 @@
         <li><strong>IPTV-Org integration:</strong> add playlists from the public IPTV-Org repository with filters by
             country, language, and category.</li>
         <li><strong>Export:</strong> export any playlist to M3U.</li>
-        <li><strong>Xtream Codes (planned):</strong> an "Add Xtream…" entry is present
-            (bare host + credentials, background probe of the correct <code>get.php</code>),
-            but the flow is not fully implemented or tested yet.</li>
+        <li><strong>Xtream Codes:</strong> add a playlist from an Xtream Codes server (username/password, bare host or full URL);
+            background probe discovers the correct <code>get.php</code> endpoint automatically.</li>
         <li><strong>Temporary playlist:</strong> drag &amp; drop media files, M3U/M3U8 playlists
             or URLs onto the video area; browse with prev/next/shuffle/remove/clear.</li>
     </ul>
@@ -287,6 +286,7 @@
                 <li><strong>Add from file</strong> — local <code>.m3u</code> / <code>.m3u8</code>;</li>
                 <li><strong>Add from URL</strong> — remote M3U;</li>
                 <li><strong>Add from IPTV-Org</strong> — browse the public IPTV-Org repository.</li>
+                <li><strong>Add Xtream…</strong> — add from an Xtream Codes server.</li>
             </ul>
         </li>
         <li><strong>Open the playlist.</strong> Double-click it (or press <strong>Open</strong>) and switch to the
@@ -478,7 +478,7 @@
         <li>The playlist is downloaded and added to your collection automatically.</li>
     </ul>
 
-    <h3>Xtream (planned)</h3>
+    <h3>Xtream Codes</h3>
     
     <ul>
         <li>Button <strong>"Add Xtream…"</strong> on the <strong>Playlists</strong> tab.</li>
@@ -488,8 +488,6 @@
             a background credentials probe to discover the correct <code>get.php</code> URL, then adds
             the playlist.
         </li>
-        <li><strong>Status: not fully implemented.</strong> The dialog and probe are present, but
-            the end-to-end flow is not yet tested.</li>
     </ul>
 
     <h3>Export</h3>
@@ -679,7 +677,7 @@
 
     <h1>IPTV Player</h1>
 
-    <p>Кросс-платформенное приложение для просмотра IPTV-каналов с поддержкой M3U-плейлистов, избранных каналов,
+    <p>Кросс-платформенное приложение для просмотра IPTV-каналов с поддержкой M3U/M3U8, PLS, XSPF, ASX, JSON и Xtream Codes плейлистов, избранных каналов,
         логотипов и электронной программы передач (EPG).</p>
 
     <h2>Скриншоты</h2>
@@ -703,7 +701,7 @@
     <h2>Возможности</h2>
 
     <ul>
-        <li><strong>Управление плейлистами:</strong> добавление локальных и удалённых M3U-плейлистов, редактирование,
+        <li><strong>Управление плейлистами:</strong> добавление локальных и удалённых M3U/M3U8, PLS, XSPF, ASX, JSON-плейлистов и Xtream Codes-серверов, редактирование,
             обновление, удаление.</li>
         <li><strong>Представления каналов:</strong> список или сетка (карточки) с сортировкой и поиском.</li>
         <li><strong>Избранное:</strong> отметить каналы, просматривать отдельно.</li>
@@ -721,9 +719,8 @@
         <li><strong>Интеграция с IPTV-Org:</strong> добавление плейлистов из публичного репозитория IPTV-Org с фильтрами
             по стране, языку и категории.</li>
         <li><strong>Экспорт:</strong> выгрузка любого плейлиста в M3U.</li>
-        <li><strong>Xtream Codes (planned):</strong> в коде уже есть «Add Xtream…» (голый
-            хост + учётные данные, фоновое определение корректного <code>get.php</code>),
-            но сценарий пока не доведён и не протестирован.</li>
+        <li><strong>Xtream Codes:</strong> добавление плейлиста с Xtream Codes-сервера (имя пользователя/пароль, голый
+            хост или полный URL); фоновое зондирование автоматически определяет корректный <code>get.php</code>.</li>
         <li><strong>Временный плейлист:</strong> перетащите медиафайлы, M3U/M3U8 или URL на
             область видео — навигация prev/next/shuffle/remove/clear.</li>
     </ul>
@@ -818,6 +815,7 @@
                 <li><strong>Add from file</strong> — локальный <code>.m3u</code> / <code>.m3u8</code>;</li>
                 <li><strong>Add from URL</strong> — удалённый M3U;</li>
                 <li><strong>Add from IPTV-Org</strong> — выбор из публичного репозитория IPTV-Org.</li>
+                <li><strong>Add Xtream…</strong> — добавление с Xtream Codes-сервера.</li>
             </ul>
         </li>
         <li><strong>Откройте плейлист.</strong> Двойной клик (или кнопка <strong>Open</strong>), затем перейдите на
@@ -1008,7 +1006,7 @@
         <li>Плейлист скачивается и добавляется в коллекцию автоматически.</li>
     </ul>
 
-    <h3>Xtream (planned)</h3>
+    <h3>Xtream Codes</h3>
     
     <ul>
         <li>Кнопка <strong>"Add Xtream…"</strong> на вкладке <strong>Playlists</strong>.</li>
@@ -1016,8 +1014,6 @@
         <li>Если в поле сервера указан путь (<code>…/get.php?…</code> или <code>…/playlist.m3u</code>),
             он используется как есть. Если только хост — приложение в фоне проверяет учётные данные
             и определяет корректный <code>get.php</code>, после чего добавляет плейлист.</li>
-        <li><strong>Статус: не доведено до конца.</strong> Диалог и проба есть, но сквозной сценарий
-            пока не протестирован.</li>
     </ul>
 
     <h3>Экспорт</h3>

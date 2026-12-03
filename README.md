@@ -1,6 +1,6 @@
 # IPTV Player
 
-An IPTV player with M3U playlist support, favorites, channel logos, and an Electronic Program Guide (EPG).
+An IPTV player with M3U/M3U8, PLS, XSPF, ASX, JSON and Xtream Codes playlist support, favorites, channel logos, and an Electronic Program Guide (EPG).
 
 ---
 
