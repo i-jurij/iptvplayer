@@ -1,6 +1,6 @@
 #include "epg/EpgSourceManagerPanel.h"
 #include "MainFrame.h"
-#include "Utils_Net.h"      // IsNetworkUrl, CheckUrlAvailability
+#include "Utils_Net.h"      // IsNetworkUrl, CheckUrlAvailability, SanitizeUrlForLog
 #include "Utils_Platform.h" // _U, ShouldUseDarkColors
 #include "Utils_UI.h"       // MeasureWrappedTextHeight
 #include "epg/AddEpgSourceDialog.h"
@@ -470,9 +470,8 @@ void EpgSourceManagerPanel::OnRefresh(wxCommandEvent &) {
     return;
   }
 
-  wxString urlWx = m_sourceList->GetItemText(sel.idx, 0);
-  wxString nameWx = m_sourceList->GetItemText(sel.idx, 1);
-  RefreshSourceInternal(urlWx.ToUTF8().data(), nameWx.ToUTF8().data());
+  const auto &src = sel.sources[sel.idx];
+  RefreshSourceInternal(src.url, src.name);
 }
 
 void EpgSourceManagerPanel::OnDeleteCache(wxCommandEvent &) {
@@ -634,7 +633,9 @@ void EpgSourceManagerPanel::UpdateSourceList() {
   }
 
   for (size_t i = 0; i < sources.size(); ++i) {
-    long idx = m_sourceList->InsertItem(i, wxString::FromUTF8(sources[i].url));
+    long idx = m_sourceList->InsertItem(
+        i, wxString::FromUTF8(SanitizeUrlForLog(sources[i].url)));
+    m_sourceList->SetItemData(idx, static_cast<long>(i));
     m_sourceList->SetItem(idx, 1, wxString::FromUTF8(sources[i].name));
 
     if (sources[i].lastUpdate > 0) {
@@ -657,14 +658,14 @@ void EpgSourceManagerPanel::UpdateSourceList() {
               now - entry.timestamp);
           if (entry.failCount < 5 && elapsed.count() >= 60) {
             availGlyph = UiGlyph::kChecking;
-            CheckAvailabilityAsync(sources[i].url);
+            CheckAvailabilityAsync(i, sources[i].url);
           } else {
             availGlyph = UiGlyph::kOff;
           }
         }
       } else {
         availGlyph = UiGlyph::kChecking;
-        CheckAvailabilityAsync(sources[i].url);
+        CheckAvailabilityAsync(i, sources[i].url);
       }
     } else {
       availGlyph = wxFileExists(url) ? UiGlyph::kPresent : UiGlyph::kMissing;
@@ -681,19 +682,22 @@ void EpgSourceManagerPanel::UpdateSourceList() {
   UpdateHeaderInfo();
 }
 
-void EpgSourceManagerPanel::CheckAvailabilityAsync(const std::string &url) {
+void EpgSourceManagerPanel::CheckAvailabilityAsync(long idx,
+                                                   const std::string &url) {
   wxWeakRef<EpgSourceManagerPanel> weakThis(this);
-  std::thread([weakThis, url]() {
+  std::thread([weakThis, idx, url]() {
     auto result = CheckUrlAvailability(url, "", 5, 100 * 1024 * 1024);
-    EPGManager::SafeCallAfter([weakThis, url, available = result.available]() {
-      if (auto *self = weakThis.get()) {
-        self->OnAvailabilityChecked(url, available);
-      }
-    });
+    EPGManager::SafeCallAfter(
+        [weakThis, idx, url, available = result.available]() {
+          if (auto *self = weakThis.get()) {
+            self->OnAvailabilityChecked(idx, url, available);
+          }
+        });
   }).detach();
 }
 
-void EpgSourceManagerPanel::OnAvailabilityChecked(const std::string &url,
+void EpgSourceManagerPanel::OnAvailabilityChecked(long idx,
+                                                  const std::string &url,
                                                   bool available) {
   auto &entry = m_availabilityCache[url];
   entry.timestamp = std::chrono::steady_clock::now();
@@ -705,15 +709,8 @@ void EpgSourceManagerPanel::OnAvailabilityChecked(const std::string &url,
     entry.failCount++;
   }
 
-  for (long i = 0; i < m_sourceList->GetItemCount(); ++i) {
-    wxString itemUrl = m_sourceList->GetItemText(i, 0);
-    if (itemUrl.ToUTF8().data() == url) {
-      m_sourceList->SetItem(
-          i, 3,
-          wxString::FromUTF8(entry.available ? UiGlyph::kOn : UiGlyph::kOff));
-      break;
-    }
-  }
+  m_sourceList->SetItem(idx, 3,
+                        available ? UiGlyph::kOn : UiGlyph::kOff);
 }
 
 void EpgSourceManagerPanel::LoadSettings() {

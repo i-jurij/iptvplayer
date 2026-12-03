@@ -109,8 +109,8 @@ private:
   void SetupUI();
   void UpdateHeaderInfo();
   void AdjustColumnWidths();
-  void CheckAvailabilityAsync(const std::string &url);
-  void OnAvailabilityChecked(const std::string &url, bool available);
+  void CheckAvailabilityAsync(long idx, const std::string &url);
+  void OnAvailabilityChecked(long idx, const std::string &url, bool available);
   void SaveMatchSettings();
   void RefreshSourceInternal(const std::string &url, const std::string &name);
   void OnApplyMatch(wxCommandEvent &event);
