@@ -275,6 +275,7 @@ jobs:
 
       - name: Cleanup old package versions
         if: steps.check.outputs.rebuilt == 'true'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PACKAGE_OWNER: ${{ github.repository_owner }}
@@ -462,6 +463,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check fresh install artifact is available
+        if: needs.resolve.outputs.run_id == '' && needs.arch-build.result != 'success'
+        run: |
+          echo "::error::Fresh arch-install is unavailable: arch-build result is '${{ needs.arch-build.result }}'."
+          exit 1
+
       - name: Download install tree (reuse from previous run)
         if: needs.resolve.outputs.run_id != ''
         uses: actions/download-artifact@v5
@@ -472,7 +479,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download install tree (fresh)
-        if: needs.resolve.outputs.run_id == ''
+        if: needs.resolve.outputs.run_id == '' && needs.arch-build.result == 'success'
         uses: actions/download-artifact@v5
         with:
           name: arch-install
@@ -1050,8 +1057,13 @@ jobs:
           sharun=(dist/*-sharun.AppImage)
           deb=(dist/*.deb)
           rpm=(dist/*.rpm)
-          arch_pkg=(dist/*.pkg.tar.zst)
+          all_arch_pkg=(dist/*.pkg.tar.zst)
+          arch_pkg=()
           arch_pkg_compat=(dist/*-compat.pkg.tar.zst)
+
+          for f in "${all_arch_pkg[@]}"; do
+            [[ "$f" == *-compat.pkg.tar.zst ]] || arch_pkg+=("$f")
+          done
           # >>> Windows
           win_zip=(dist/*-win64.zip)
           win_setup=(dist/*-win64-setup.exe)
@@ -1114,8 +1126,9 @@ jobs:
           } >> $GITHUB_OUTPUT
 
           # >>> Windows в total
-          total=$(( ${#sharun[@]} + ${#deb[@]} + ${#rpm[@]} + ${#arch_pkg[@]} \
-                   + ${#win_zip[@]} + ${#win_setup[@]} ))
+          total=$(( ${#sharun[@]} + ${#deb[@]} + ${#rpm[@]} \
+                  + ${#arch_pkg[@]} + ${#arch_pkg_compat[@]} \
+                  + ${#win_zip[@]} + ${#win_setup[@]} ))
           # <<< Windows
           if (( total > 0 )); then
             echo "have_artifacts=true" >> $GITHUB_OUTPUT
