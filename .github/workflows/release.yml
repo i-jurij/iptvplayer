@@ -277,19 +277,104 @@ jobs:
         if: steps.check.outputs.rebuilt == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_OWNER: ${{ github.repository_owner }}
+          DRY_RUN: "false"
         run: |
           set -euo pipefail
-          gh api \
-            "/users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions" \
-            --paginate \
-            --jq '.[].id' \
-          | tail -n +11 \
-          | while read -r id; do
-              echo "Delete version $id"
-              gh api \
-                -X DELETE \
-                "/users/${{ github.repository_owner }}/packages/container/iptvplayer-arch-build/versions/$id" 
+
+          endpoint="/users/${PACKAGE_OWNER}/packages/container/iptvplayer-arch-build/versions?per_page=100"
+          versions_file="$(mktemp)"
+          trap 'rm -f "$versions_file"' EXIT
+
+          echo "Fetching package versions..."
+          max_attempts=4
+          delay=2
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            if gh api --paginate "$endpoint" --jq '.[]' > "$versions_file"; then
+              echo "Fetched package versions successfully."
+              break
+            else
+              rc=$?
+            fi
+
+            echo "::warning::Fetching package versions failed (attempt ${attempt}/${max_attempts}, exit ${rc})."
+
+            if (( attempt == max_attempts )); then
+              echo "::error::Could not fetch package versions after ${max_attempts} attempts."
+              exit "$rc"
+            fi
+
+            echo "Retrying in ${delay}s..."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+
+          # Сортировка глобальная по всем страницам, а не отдельно внутри каждой.
+          old_versions="$(
+            jq -sr '
+              sort_by(.created_at)
+              | reverse
+              | .[10:]
+              | .[]
+              | [.id, .created_at, ((.metadata.container.tags // []) | join(","))]
+              | @tsv
+            ' "$versions_file"
+          )"
+
+          if [[ -z "$old_versions" ]]; then
+            echo "No old versions to delete."
+            exit 0
+          fi
+
+          delete_version() {
+            local id="$1"
+            local url="/users/${PACKAGE_OWNER}/packages/container/iptvplayer-arch-build/versions/${id}"
+            local error_file
+            error_file="$(mktemp)"
+            local delay=2
+            local max_attempts=4
+
+            for attempt in $(seq 1 "$max_attempts"); do
+              if gh api -X DELETE "$url" 2>"$error_file"; then
+                echo "Deleted version $id"
+                rm -f "$error_file"
+                return 0
+              fi
+
+              # Предыдущий DELETE мог сработать, даже если ответ потерялся.
+              # Если версии уже нет — считаем задачу выполненной.
+              if grep -qE 'HTTP 404|Not Found' "$error_file"; then
+                echo "Version $id is already absent."
+                rm -f "$error_file"
+                return 0
+              fi
+
+              echo "::warning::Delete failed for version $id (attempt ${attempt}/${max_attempts}):"
+              cat "$error_file" >&2
+
+              if (( attempt == max_attempts )); then
+                echo "::error::Could not delete version $id after ${max_attempts} attempts."
+                rm -f "$error_file"
+                return 1
+              fi
+
+              echo "Retrying in ${delay}s..."
+              sleep "$delay"
+              delay=$((delay * 2))
             done
+          }
+
+          while IFS=$'\t' read -r id created_at tags; do
+            [[ -z "$id" ]] && continue
+            echo "Candidate: id=$id created_at=$created_at tags=${tags:-<none>}"
+
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "DRY RUN: not deleting version $id"
+            else
+              delete_version "$id" 
+            fi
+          done <<< "$old_versions"
 
   # =========================================================================
   # 3. Сборка бинарника в Arch-образе. Один раз для appimage и arch-pkg.
