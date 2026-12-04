@@ -292,7 +292,7 @@ jobs:
           delay=2
 
           for attempt in $(seq 1 "$max_attempts"); do
-            if gh api --paginate "$endpoint" --jq '.[]' > "$versions_file"; then
+            if gh api --paginate "$endpoint" --jq '.[]' </dev/null > "$versions_file"; then
               echo "Fetched package versions successfully."
               break
             else
@@ -337,14 +337,12 @@ jobs:
             local max_attempts=4
 
             for attempt in $(seq 1 "$max_attempts"); do
-              if gh api -X DELETE "$url" 2>"$error_file"; then
+              if gh api -X DELETE "$url" </dev/null 2>"$error_file"; then
                 echo "Deleted version $id"
                 rm -f "$error_file"
                 return 0
               fi
 
-              # Предыдущий DELETE мог сработать, даже если ответ потерялся.
-              # Если версии уже нет — считаем задачу выполненной.
               if grep -qE 'HTTP 404|Not Found' "$error_file"; then
                 echo "Version $id is already absent."
                 rm -f "$error_file"
