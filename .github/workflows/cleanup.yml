@@ -1,18 +1,23 @@
+# еженедельный запуск чистит нерелизные workflows до последних KEEP завершённых запусков; 
+# релизные — удаляет завершённые запуски старше anchor. 
+# Для релизных workflows без найденного anchor удаление пропускается
 name: Cleanup old releases and runs
 
 on:
-  # Автоматически после каждого релиза.
+  # Автоматически после каждого завершения Release from VERSION.
   workflow_run:
     workflows: ["Release from VERSION"]
     types: [completed]
-  # Раз в неделю — на случай накопленного между релизами.
+
+  # Раз в неделю — на случай накопления запусков между релизами.
   schedule:
     - cron: '0 3 * * 0'
-  # Ручной запуск с настраиваемым keep.
+
+  # Ручной запуск с настраиваемым количеством сохраняемых релизов.
   workflow_dispatch:
     inputs:
       keep:
-        description: 'Сколько последних релизов и запусков оставить'
+        description: 'Сколько последних релизов оставить'
         required: false
         default: '3'
         type: string
@@ -25,10 +30,18 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     env:
-      # inputs.keep доступен только при workflow_dispatch; для workflow_run
-      # и schedule он пустой — срабатывает дефолт '3'.
+      # Для workflow_run и schedule используется значение по умолчанию.
       KEEP: ${{ inputs.keep || '3' }}
+
     steps:
+      - name: Validate KEEP
+        run: |
+          set -euo pipefail
+          if ! [[ "$KEEP" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::KEEP must be a positive integer, got '$KEEP'"
+            exit 1
+          fi
+
       - name: Delete old releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -39,12 +52,16 @@ jobs:
 
           gh release list --repo "$REPO" --limit 200 \
             --json tagName,publishedAt \
-            | jq -r --argjson n "$KEEP" \
-                'sort_by(.publishedAt) | reverse | .[$n:] | .[].tagName' \
-            | while read -r TAG; do
-                [ -z "$TAG" ] && continue
+            | jq -r --argjson n "$KEEP" '
+                sort_by(.publishedAt // "")
+                | reverse
+                | .[$n:]
+                | .[].tagName
+              ' \
+            | while IFS= read -r TAG; do
+                [[ -z "$TAG" ]] && continue
                 echo "[i] delete release: $TAG"
-                gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag \
+                gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag </dev/null \
                   || echo "::warning::failed to delete release $TAG"
               done
 
@@ -54,26 +71,87 @@ jobs:
         run: |
           set -euo pipefail
           REPO="${{ github.repository }}"
-          echo "[i] keep last $KEEP runs per workflow"
+          RELEASE_ANCHOR_WF="Release from VERSION"
+          RELEASE_WFS=(
+            "Release from VERSION"
+            "Smoke test release"
+            "Native packages"
+            "Windows-package-build"
+          )
 
-          for WF in \
-              "Release from VERSION" \
-              "Smoke test release" \
-              "Rebuild arch build image" \
-              "Native packages" \
-              "Deploy Pages" \
-              "Windows-package-build" \
-              "Cleanup old releases and runs"; do
-            echo "[i] workflow: $WF"
-            gh run list --repo "$REPO" --workflow "$WF" --limit 200 \
-              --json databaseId,createdAt,status \
-              | jq -r --argjson n "$KEEP" \
-                  'sort_by(.createdAt) | reverse | .[$n:] | .[]
-                   | select(.status == "completed") | .databaseId' \
-              | while read -r RUN_ID; do
-                  [ -z "$RUN_ID" ] && continue
-                  echo "  delete run: $RUN_ID"
-                  gh run delete "$RUN_ID" --repo "$REPO" \
-                    || echo "::warning::failed to delete run $RUN_ID"
+          PUB="$(
+            gh release list --repo "$REPO" --limit 200 --json publishedAt \
+              | jq -r --argjson n "$KEEP" '
+                  sort_by(.publishedAt // "")
+                  | reverse
+                  | .[$n - 1].publishedAt // empty
+                '
+          )"
+
+          ANCHOR=""
+          if [[ -n "$PUB" ]]; then
+            ANCHOR="$(
+              gh run list \
+                --repo "$REPO" \
+                --workflow "$RELEASE_ANCHOR_WF" \
+                --limit 200 \
+                --json createdAt,conclusion \
+                | jq -r --arg p "$PUB" '
+                    [.[] | select(.conclusion == "success" and .createdAt <= $p)]
+                    | sort_by(.createdAt)
+                    | reverse
+                    | .[0].createdAt // empty
+                  '
+            )"
+          fi
+
+          if [[ -z "$ANCHOR" ]]; then
+            echo "::warning::No release anchor found; release-tied workflows will be skipped"
+          else
+            echo "[i] release anchor: $ANCHOR"
+          fi
+
+          gh workflow list --repo "$REPO" --all --json name --jq '.[].name' \
+            | while IFS= read -r WF; do
+                [[ -z "$WF" ]] && continue
+
+                IS_REL=false
+                for R in "${RELEASE_WFS[@]}"; do
+                  [[ "$R" == "$WF" ]] && IS_REL=true
                 done
-          done
+
+                if [[ "$IS_REL" == true && -z "$ANCHOR" ]]; then
+                  echo "[i] skip release-tied workflow: $WF (no anchor)"
+                  continue
+                fi
+
+                echo "[i] workflow: $WF (release-tied: $IS_REL)"
+
+                gh run list \
+                  --repo "$REPO" \
+                  --workflow "$WF" \
+                  --limit 1000 \
+                  --json databaseId,createdAt,status \
+                  | jq -r \
+                      --argjson n "$KEEP" \
+                      --arg a "${ANCHOR:-}" \
+                      --arg rel "$IS_REL" '
+                        [.[] | select(.status == "completed")]
+                        | sort_by(.createdAt)
+                        | reverse as $runs
+                        | if $rel == "true" then
+                            $runs[]
+                            | select(.createdAt < $a)
+                            | .databaseId
+                          else
+                            $runs[$n:][]
+                            | .databaseId
+                          end
+                      ' \
+                  | while IFS= read -r RUN_ID; do
+                      [[ -z "$RUN_ID" ]] && continue
+                      echo "  delete run: $RUN_ID"
+                      gh run delete "$RUN_ID" --repo "$REPO" </dev/null \
+                        || echo "::warning::failed to delete run $RUN_ID"
+                    done
+              done
