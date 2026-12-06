@@ -474,22 +474,10 @@
     <h2>First launch</h2>
 
     <ol>
-        <li><strong>Add a playlist.</strong> Open the <strong>Playlists</strong> tab and use one of:
-            <ul>
-                <li><strong>Add from file</strong> — local <code>.m3u</code> / <code>.m3u8</code>;</li>
-                <li><strong>Add from URL</strong> — remote M3U;</li>
-                <li><strong>Add from IPTV-Org</strong> — browse the public IPTV-Org repository.</li>
-                <li><strong>Add Xtream…</strong> — add from an Xtream Codes server.</li>
-            </ul>
-        </li>
-        <li><strong>Open the playlist.</strong> Double-click it (or press <strong>Open</strong>) and switch to the
-            <strong>Channels</strong> tab.</li>
-        <li><strong>Add an EPG source (optional).</strong> Open the <strong>Program</strong> tab, press
-            <strong>Add</strong>, and enter an XMLTV URL. Press <strong>Refresh Now</strong> to load it.
-        </li>
-        <li><strong>Configure the rest (optional).</strong> In <strong>Settings</strong> you can enable channel logos,
-            choose the recording method (<code>stream-record</code> or <code>record-file</code>), and adjust cache and
-            auto-update intervals.</li>
+        <li><strong>Add a playlist</strong> — Playlists tab: from file, URL, IPTV-Org, or Xtream.</li>
+        <li><strong>Open it</strong> — double-click, then Channels tab.</li>
+        <li><strong>Add EPG</strong> (optional) — Program tab → Add → XMLTV URL → Refresh Now.</li>
+        <li><strong>Settings</strong> — logos, recording method, cache/auto-update intervals.</li>
     </ol>
 
     <h3>Command line</h3>
@@ -533,8 +521,8 @@
     or language (ascending and descending); <strong>Fav first</strong> checkbox; <strong>Reset</strong>
     button.</li>
         <li><strong>Search</strong> — TypeAheadSearch in list and grid views.</li>
-        <li><strong>Context menu (right click)</strong> — "Program Guide", "Copy URL", "Copy Name", "Remove from
-            playlist".</li>
+        <li><strong>Context menu (right click)</strong> — "Play", "Copy URL", "Copy Name", "Remove from playlist".
+            No "Program Guide" — EPG panel on the right handles it.</li>
         <li><strong>EPG panel</strong> — the Channels tab has a vertical splitter with an EPG panel on the right that
             shows the schedule for the currently selected channel (see the EPG section below).</li>
     </ul>
@@ -648,19 +636,13 @@
 
     <h3>Recording</h3>
 
-<ul>
-    <li>Records the currently playing stream via mpv's <code>stream-record</code>.</li>
-    <li>Directory: <strong>Menu → Record → Set Record Directory…</strong>. Defaults:
-        <code>~/Videos/iptvplayer</code> on Linux (respects <code>XDG_VIDEOS_DIR</code>),
-        <code>&lt;Videos&gt;\iptvplayer</code> on Windows, <code>~/Movies/iptvplayer</code> on macOS.
-    </li>
-    <li>Filename: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;channel&gt;.ts</code> or <code>.mkv</code>
-        (<code>.ts</code> for MPEG-2 / MPEG-4 codecs, otherwise <code>.mkv</code>).</li>
-    <li>The <strong>Rec</strong> button on the video panel is active during playback; <strong>Record →
-            Open Recordings Folder</strong> jumps to the output directory.</li>
-    <li>Recording starts from the current moment; the status bar shows the file name and elapsed time.</li>
-    <li>Stopping playback stops recording automatically.</li>
-</ul>
+    <ul>
+        <li>Records via mpv's <code>stream-record</code>. Directory: <strong>Menu → Record → Set Record Directory…</strong>.
+            Defaults to <code>~/Videos/iptvplayer</code> (respects <code>XDG_VIDEOS_DIR</code>).</li>
+        <li>Filename: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;channel&gt;.ts</code> or <code>.mkv</code>.</li>
+        <li><strong>Warning:</strong> libmpv recording may start/end at unexpected positions — not always at the
+            currently playing point. Stopping playback stops recording automatically.</li>
+    </ul>
 
     <h3>IPTV-Org</h3>
 
@@ -693,42 +675,20 @@
     <h3>Interface</h3>
 
     <ul>
-        <li>Tabs: <strong>Playlists</strong> (playlist management), <strong>Channels</strong> (channels of the current
-            playlist), <strong>Favorites</strong>, <strong>Video</strong> (playback), <strong>Program</strong> (EPG
-            source management).</li>
-        <li>Switch between list and grid for channels and favorites.</li>
-        <li>Channel search (TypeAheadSearch) in both views.</li>
-        <li>Channel context menu (right click): "Play", "Copy URL", "Copy Name", "Remove from playlist"
-            (or "Remove from favorites" in the Favorites tab). There is <strong>no</strong> "Program Guide"
-            entry — the EPG panel on the right is driven by selection, and manual mapping is on the EPG
-            panel itself.</li>
-        <li><strong>Menu</strong> button (top right): <em>Video</em>, <em>Audio</em>, <em>Record</em>,
-            <em>Subtitles</em>, <em>Settings</em>, <em>About</em>, <em>Quit</em>.
-        </li>
-        <li>Fullscreen: double-click the video area, <code>F</code> on the Video tab, <code>ESC</code>
-            to exit. Controls and cursor auto-hide after 3 s.</li>
-        <li>Volume, mute, audio delay, audio/subtitle track switching, speed control, and many
-            mpv-specific video/audio options via the <strong>Menu</strong>.</li>
+        <li>Five tabs: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
+            <strong>Video</strong>, <strong>Program</strong>.</li>
+        <li>List/grid switch, TypeAheadSearch, EPG panel (right side, driven by selection).</li>
+        <li>Context menu (right click): "Play", "Copy URL", "Copy Name", "Remove from playlist/favorites".
+            No "Program Guide" — EPG panel handles it.</li>
+        <li><strong>Menu</strong> (top right): Video, Audio, Record, Subtitles, Settings, About, Quit.</li>
+        <li>Fullscreen: double-click video, <code>F</code>, <code>ESC</code> to exit. Controls auto-hide after 3 s.</li>
     </ul>
 
 <h3>Settings</h3>
 
-<p>The <strong>Settings</strong> dialog manages channel logos only:</p>
-
-<ul>
-    <li><strong>Show channel logos (thumbnails)</strong> — toggles logos in all views.</li>
-    <li><strong>Delete logo cache (disk and memory)</strong> — when disabling logos via the dialog, also
-        wipe the on-disk and in-memory caches on <strong>Apply</strong>.</li>
-    <li><strong>Delete disk cache</strong> / <strong>Delete RAM cache</strong> — individual cleanups.</li>
-    <li><strong>Reload missing logos</strong> — removes <code>.marker</code> files so previously failed
-        logos are retried.</li>
-    <li><strong>Restore Defaults</strong>.</li>
-</ul>
-
-<p>EPG sources are configured on the <strong>Program</strong> tab, not in Settings. The recording
-    directory lives under <strong>Menu → Record</strong>. mpv video/audio options are under
-    <strong>Menu → Video</strong> / <strong>Menu → Audio</strong>.
-</p>
+<p>The <strong>Settings</strong> dialog manages channel logos only: toggle, clear cache (disk/RAM), reload missing logos,
+    restore defaults. EPG sources are on the <strong>Program</strong> tab; recording dir under <strong>Menu → Record</strong>;
+    mpv video/audio options under <strong>Menu → Video</strong> / <strong>Audio</strong>.</p>
 
 <h3>Menu</h3>
 
@@ -1008,23 +968,10 @@
     <h2>Первый запуск</h2>
 
     <ol>
-        <li><strong>Добавьте плейлист.</strong> Откройте вкладку <strong>Playlists</strong> и используйте один из
-            вариантов:
-            <ul>
-                <li><strong>Add from file</strong> — локальный <code>.m3u</code> / <code>.m3u8</code>;</li>
-                <li><strong>Add from URL</strong> — удалённый M3U;</li>
-                <li><strong>Add from IPTV-Org</strong> — выбор из публичного репозитория IPTV-Org.</li>
-                <li><strong>Add Xtream…</strong> — добавление с Xtream Codes-сервера.</li>
-            </ul>
-        </li>
-        <li><strong>Откройте плейлист.</strong> Двойной клик (или кнопка <strong>Open</strong>), затем перейдите на
-            вкладку <strong>Channels</strong>.</li>
-        <li><strong>Добавьте EPG-источник (опционально).</strong> Вкладка <strong>Program</strong>, нажмите
-            <strong>Add</strong> и введите URL XMLTV. Затем <strong>Refresh Now</strong>.
-        </li>
-        <li><strong>Настройте остальное (опционально).</strong> В <strong>Настройках</strong> можно включить логотипы,
-            выбрать метод записи (<code>stream-record</code> или <code>record-file</code>), настроить интервалы кэша и
-            автообновления.</li>
+        <li><strong>Добавьте плейлист</strong> — вкладка Playlists: из файла, URL, IPTV-Org или Xtream.</li>
+        <li><strong>Откройте</strong> — двойной клик, затем Channels.</li>
+        <li><strong>Добавьте EPG</strong> (опционально) — вкладка Program → Add → XMLTV URL → Refresh Now.</li>
+        <li><strong>Настройки</strong> — логотипы, метод записи, интервалы кэша и автообновления.</li>
     </ol>
 
     <h3>Командная строка</h3>
@@ -1067,8 +1014,8 @@
         <li><strong>Фильтры</strong> — по группе, стране и языку; сортировка по имени, группе, стране или
     языку (по возрастанию и убыванию); чекбокс <strong>Fav first</strong>; кнопка <strong>Reset</strong>.</li>
         <li><strong>Поиск</strong> — TypeAheadSearch в списке и сетке.</li>
-        <li><strong>Контекстное меню (ПКМ)</strong> — "Program Guide", "Copy URL", "Copy Name", "Remove from playlist".
-        </li>
+        <li><strong>Контекстное меню (ПКМ)</strong> — "Play", "Copy URL", "Copy Name", "Remove from playlist".
+            "Program Guide" нет — панель EPG справа.</li>
         <li><strong>Панель EPG</strong> — на вкладке Channels есть вертикальный сплиттер с EPG-панелью справа, где
             показывается расписание выбранного канала (см. раздел EPG).</li>
     </ul>
@@ -1180,21 +1127,13 @@
 
     <h3>Запись</h3>
 
-<ul>
-    <li>Запись текущего воспроизводимого потока через mpv <code>stream-record</code>.</li>
-    <li>Каталог: <strong>Menu → Record → Set Record Directory…</strong>. По умолчанию:
-        <code>~/Videos/iptvplayer</code> (Linux, учитывается <code>XDG_VIDEOS_DIR</code>),
-        <code>&lt;Videos&gt;\iptvplayer</code> (Windows), <code>~/Movies/iptvplayer</code> (macOS).
-    </li>
-    <li>Имя файла: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;канал&gt;.ts</code> или
-        <code>.mkv</code> (<code>.ts</code> для MPEG-2 / MPEG-4, иначе <code>.mkv</code>).
-    </li>
-    <li>Кнопка <strong>Rec</strong> на панели видео активна во время воспроизведения;
-        <strong>Record → Open Recordings Folder</strong> открывает каталог.
-    </li>
-    <li>Запись начинается с текущего момента; в статус-баре — имя файла и прошедшее время.</li>
-    <li>Остановка воспроизведения автоматически останавливает запись.</li>
-</ul>
+    <ul>
+        <li>Запись через mpv <code>stream-record</code>. Каталог: <strong>Menu → Record → Set Record Directory…</strong>.
+            По умолчанию <code>~/Videos/iptvplayer</code> (учитывает <code>XDG_VIDEOS_DIR</code>).</li>
+        <li>Имя файла: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;канал&gt;.ts</code> или <code>.mkv</code>.</li>
+        <li><strong>Внимание:</strong> запись через libmpv может начинаться/заканчиваться не там, где ожидается —
+            не всегда с текущей позиции воспроизведения. Остановка воспроизведения останавливает запись.</li>
+    </ul>
 
     <h3>IPTV-Org</h3>
 
@@ -1225,42 +1164,20 @@
     <h3>Интерфейс</h3>
 
     <ul>
-        <li>Вкладки: <strong>Playlists</strong> (управление плейлистами), <strong>Channels</strong> (каналы текущего
-            плейлиста), <strong>Favorites</strong> (избранное), <strong>Video</strong> (воспроизведение),
-            <strong>Program</strong> (управление источниками EPG).</li>
-        <li>Переключение между списком и сеткой для каналов и избранного.</li>
-        <li>Поиск каналов (TypeAheadSearch) в обоих видах.</li>
-        <li>Контекстное меню канала (ПКМ): "Play", "Copy URL", "Copy Name", "Remove from playlist"
-            (или "Remove from favorites" в Favorites). Пункта "Program Guide" <strong>нет</strong> —
-            панель EPG справа управляется выделением, ручное сопоставление — на самой панели EPG.</li>
-        <li>Кнопка <strong>Menu</strong> (справа вверху): <em>Video</em>, <em>Audio</em>, <em>Record</em>,
-            <em>Subtitles</em>, <em>Settings</em>, <em>About</em>, <em>Quit</em>.
-        </li>
-        <li>Полноэкранный режим: двойной клик по области видео, <code>F</code> на вкладке Video,
-            <code>ESC</code> для выхода. Элементы управления и курсор скрываются через 3 с.
-        </li>
-        <li>Громкость, mute, задержка аудио, переключение аудио/субтитров, скорость и многие
-            mpv-специфичные опции — через <strong>Menu</strong>.</li>
+        <li>5 вкладок: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
+            <strong>Video</strong>, <strong>Program</strong>.</li>
+        <li>Список/сетка, TypeAheadSearch, панель EPG (справа, по выделению).</li>
+        <li>Контекстное меню (ПКМ): "Play", "Copy URL", "Copy Name", "Remove from playlist/favorites".
+            "Program Guide" нет — есть панель EPG.</li>
+        <li><strong>Menu</strong> (справа вверху): Video, Audio, Record, Subtitles, Settings, About, Quit.</li>
+        <li>Полный экран: двойной клик видео, <code>F</code>, <code>ESC</code>. Элементы скрываются через 3 с.</li>
     </ul>
 
     <h3>Настройки</h3>
     
-    <p>Диалог <strong>Настройки</strong> управляет только логотипами каналов:</p>
-    
-    <ul>
-        <li><strong>Show channel logos (thumbnails)</strong> — включение/выключение логотипов во всех видах.</li>
-        <li><strong>Delete logo cache (disk and memory)</strong> — при выключении логотипов также
-            очистить дисковый и RAM-кэш по <strong>Apply</strong>.</li>
-        <li><strong>Delete disk cache</strong> / <strong>Delete RAM cache</strong> — раздельная очистка.</li>
-        <li><strong>Reload missing logos</strong> — удаляет <code>.marker</code>-файлы, чтобы ранее
-            неудачные логотипы попробовали загрузиться снова.</li>
-        <li><strong>Restore Defaults</strong>.</li>
-    </ul>
-    
-    <p>Источники EPG настраиваются на вкладке <strong>Program</strong>, а не в Настройках. Каталог
-        записей — <strong>Menu → Record</strong>. mpv-опции — <strong>Menu → Video</strong> /
-        <strong>Menu → Audio</strong>.
-    </p>
+    <p>Диалог <strong>Настройки</strong> управляет только логотипами: вкл/выкл, очистить кэш (disk/RAM),
+        перезагрузить неудачные, восстановить по умолчанию. EPG — на вкладке <strong>Program</strong>;
+        каталог записей — <strong>Menu → Record</strong>; mpv-опции — <strong>Menu → Video</strong> / <strong>Audio</strong>.</p>
     
     <h3>Меню</h3>
     
