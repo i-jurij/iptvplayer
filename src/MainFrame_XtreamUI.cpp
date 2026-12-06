@@ -789,10 +789,7 @@ void MainFrame::OnMoviesRefreshCatalog(wxCommandEvent &) {
   if (!mgr)
     return;
 
-  auto db = mgr->GetXtreamDbShared(*pl);
-  auto *client = mgr->GetXtreamClient();
-  if (!db || !client)
-    return;
+  const std::string plUuid = pl->getUniqueId();
 
   m_moviesRefreshing = true;
   if (m_moviesRefreshBtn)
@@ -805,55 +802,63 @@ void MainFrame::OnMoviesRefreshCatalog(wxCommandEvent &) {
   // Stage 8.4: placeholder for the empty-cards case (first-time auto-refresh
   // or manual refresh before any data). If cards already present — leave
   // them as-is, no flicker.
-  const bool hadCards =
-      m_moviesCards && !m_moviesCards->GetMediaKey(0).empty();
+  const bool hadCards = m_moviesCards && !m_moviesCards->GetMediaKey(0).empty();
   if (!hadCards && m_moviesCards)
     m_moviesCards->SetEmptyMessage(_U("Loading catalog…"));
 
-  const std::string plUuid = pl->getUniqueId();
-  const Playlist plCopy = *pl;
-
   wxWeakRef<MainFrame> weakThis(this);
-  std::thread([weakThis, db, client, plCopy, plUuid, hadCards]() {
-    std::atomic<bool> cancel{false};
-    const bool ok = client->RefreshAllVod(plCopy, *db, nullptr, cancel);
+  const bool started = mgr->RefreshCatalogAsync(
+      plUuid, /*mask=*/2,
+      [weakThis, plUuid, hadCards](const std::string &uuid, int okMask,
+                                   const PlaylistManager::LiveRefreshResult &) {
+        auto *s = weakThis.get();
+        if (!s || s->IsBeingDeleted())
+          return;
+        Playlist *cur = s->GetPlaylistByIndex(s->m_loadedPlaylistIndex);
+        if (!cur || cur->getUniqueId() != uuid)
+          return;
 
-    wxTheApp->CallAfter([weakThis, plUuid, ok, hadCards]() {
-      auto *s = weakThis.get();
-      if (!s || s->IsBeingDeleted())
-        return;
-      Playlist *cur = s->GetPlaylistByIndex(s->m_loadedPlaylistIndex);
-      if (!cur || cur->getUniqueId() != plUuid)
-        return;
+        s->m_moviesRefreshing = false;
+        if (s->m_moviesRefreshBtn)
+          s->m_moviesRefreshBtn->Enable(true);
+        if (s->m_moviesActivity) {
+          s->m_moviesActivity->Stop();
+          s->m_moviesActivity->Hide();
+        }
 
-      s->m_moviesRefreshing = false;
-      if (s->m_moviesRefreshBtn)
-        s->m_moviesRefreshBtn->Enable(true);
-      if (s->m_moviesActivity) {
-        s->m_moviesActivity->Stop();
-        s->m_moviesActivity->Hide();
-      }
+        if (okMask != 2) {
+          s->SetStatusText(_U("Movies: catalog refresh failed."), 0);
+          // Stage 8.4: error placeholder only when there were no cards
+          // (otherwise user still sees previous data — silent fail).
+          if (!hadCards && s->m_moviesCards)
+            s->m_moviesCards->SetEmptyMessage(_U(
+                "Failed to load catalog. Use \"Refresh catalog\" to retry."));
+          return;
+        }
 
-      if (!ok) {
-        s->SetStatusText(_U("Movies: catalog refresh failed."), 0);
-        // Stage 8.4: error placeholder only when there were no cards
-        // (otherwise user still sees previous data — silent fail).
-        if (!hadCards && s->m_moviesCards)
-          s->m_moviesCards->SetEmptyMessage(
-              _U("Failed to load catalog. Use \"Refresh catalog\" to retry."));
-        return;
-      }
+        s->SetStatusText(_U("Movies: catalog refreshed."), 0);
+        s->PopulateMoviesCategories();
+        if (!s->m_moviesCategoryIds.empty()) {
+          s->m_currentVodCategoryId = s->m_moviesCategoryIds[0];
+          s->LoadVodPage(true);
+          if (s->m_moviesCards)
+            s->m_moviesCards->FocusFirst();
+        }
+      });
 
-      s->SetStatusText(_U("Movies: catalog refreshed."), 0);
-      s->PopulateMoviesCategories();
-      if (!s->m_moviesCategoryIds.empty()) {
-        s->m_currentVodCategoryId = s->m_moviesCategoryIds[0];
-        s->LoadVodPage(true);
-        if (s->m_moviesCards)
-          s->m_moviesCards->FocusFirst();
-      }
-    });
-  }).detach();
+  if (!started) {
+    // Слот занят (идёт авто-refresh того же ПЛ) — честный статус, дубля нет.
+    m_moviesRefreshing = false;
+    if (m_moviesRefreshBtn)
+      m_moviesRefreshBtn->Enable(true);
+    if (m_moviesActivity) {
+      m_moviesActivity->Stop();
+      m_moviesActivity->Hide();
+    }
+    if (!hadCards && m_moviesCards)
+      m_moviesCards->SetEmptyMessage(wxString());
+    SetStatusText(_U("Movies: catalog update already in progress."), 0);
+  }
 }
 
 void MainFrame::SetMoviesListMode(MoviesListMode mode) {
@@ -1474,62 +1479,66 @@ void MainFrame::OnLiveRefreshCatalog(wxCommandEvent &) {
     m_channelsInfoLabel->SetLabel(_U("Loading live channels…"));
 
   const std::string plUuid = pl->getUniqueId();
-  const Playlist plCopy = *pl;
-
   wxWeakRef<MainFrame> weakThis(this);
-  std::thread([weakThis, mgr, plCopy, plUuid]() {
-    auto res = mgr->RefreshLiveCatalog(plCopy);
 
-    wxTheApp->CallAfter([weakThis, plUuid,
-                         res = std::move(res)]() mutable {
-      auto *s = weakThis.get();
-      if (!s || s->IsBeingDeleted())
-        return;
-      Playlist *cur = s->GetPlaylistByIndex(s->m_loadedPlaylistIndex);
-      if (!cur || cur->getUniqueId() != plUuid)
-        return;
+  const bool started = mgr->RefreshCatalogAsync(
+      plUuid, /*mask=*/1,
+      [weakThis, plUuid](const std::string &uuid, int okMask,
+                         const PlaylistManager::LiveRefreshResult &res) {
+        auto *s = weakThis.get();
+        if (!s || s->IsBeingDeleted())
+          return;
+        Playlist *cur = s->GetPlaylistByIndex(s->m_loadedPlaylistIndex);
+        if (!cur || cur->getUniqueId() != uuid)
+          return;
 
-      s->m_liveRefreshing = false;
+        s->m_liveRefreshing = false;
 
-      if (res.code != ErrorCode::OK) {
-        s->SetStatusText(_U("Channels: live refresh failed."), 0);
-        if (s->m_channelsInfoLabel)
-          s->m_channelsInfoLabel->SetLabel(
-              _U("Failed to load live channels."));
-        return;
-      }
+        if (okMask != 1 || res.code != ErrorCode::OK) {
+          s->SetStatusText(_U("Channels: live refresh failed."), 0);
+          if (s->m_channelsInfoLabel)
+            s->m_channelsInfoLabel->SetLabel(
+                _U("Failed to load live channels."));
+          return;
+        }
 
-      if (res.channels.empty()) {
-        s->SetStatusText(
-            _U("No live channels (VOD-only provider)."), 0);
-        if (s->m_channelsInfoLabel)
-          s->m_channelsInfoLabel->SetLabel(
-              _U("No live channels (VOD-only provider)"));
-        cur->setChannels({});
-        s->m_allChannels.clear();
-        // Clear stale filter dropdowns (FillFilterChoices hides empty
-        // group/country/language dropdowns).
-        s->FillFilterChoices({});
-        // Persist empty channels: lazy refresh already ran, so next
-        // launch would not trigger it again (last_update_live is set)
-        // and would restore stale channels from JSON.
+        if (res.channels.empty()) {
+          s->SetStatusText(_U("No live channels (VOD-only provider)."), 0);
+          if (s->m_channelsInfoLabel)
+            s->m_channelsInfoLabel->SetLabel(
+                _U("No live channels (VOD-only provider)"));
+          cur->setChannels({});
+          s->m_allChannels.clear();
+          // Clear stale filter dropdowns (FillFilterChoices hides empty
+          // group/country/language dropdowns).
+          s->FillFilterChoices({});
+          // Persist empty channels: lazy refresh already ran, so next
+          // launch would not trigger it again (last_update_live is set)
+          // and would restore stale channels from JSON.
+          if (auto *mgrSave = s->getPlaylistManager())
+            mgrSave->savePlaylist(cur);
+          s->ApplyFiltersAndSort();
+          return;
+        }
+
+        cur->setChannels(res.channels);
+        s->loadPlaylistChannels(cur->getChannels(),
+                                wxString::FromUTF8(cur->getTitle()), uuid);
+        // Persist live channels to JSON so next launch shows them from
+        // cache without waiting for lazy refresh (which would not trigger
+        // because last_update_live is now set).
         if (auto *mgrSave = s->getPlaylistManager())
           mgrSave->savePlaylist(cur);
-        s->ApplyFiltersAndSort();
-        return;
-      }
+        s->SetStatusText(_U("Channels: live channels loaded."), 0);
+      });
 
-      cur->setChannels(std::move(res.channels));
-      s->loadPlaylistChannels(cur->getChannels(),
-                              wxString::FromUTF8(cur->getTitle()), plUuid);
-      // Persist live channels to JSON so next launch shows them from
-      // cache without waiting for lazy refresh (which would not trigger
-      // because last_update_live is now set).
-      if (auto *mgrSave = s->getPlaylistManager())
-        mgrSave->savePlaylist(cur);
-      s->SetStatusText(_U("Channels: live channels loaded."), 0);
-    });
-  }).detach();
+  if (!started) {
+    // Слот занят (идёт авто-refresh того же ПЛ) — честный статус, дубля нет.
+    m_liveRefreshing = false;
+    SetStatusText(_U("Channels: catalog update already in progress."), 0);
+    if (m_channelsInfoLabel)
+      m_channelsInfoLabel->SetLabel(wxString());
+  }
 }
 
 void MainFrame::TriggerLiveLazyRefreshIfNeeded() {

@@ -1380,9 +1380,10 @@ void SeriesPanel::OnRefreshCatalog(wxCommandEvent &) {
     return;
 
   Playlist *pl = GetCurrentPlaylist();
-  auto db = GetDbShared();
-  auto *client = GetClient();
-  if (!pl || !db || !client)
+  if (!pl || !pl->isXtream())
+    return;
+  auto *mgr = m_mainFrame ? m_mainFrame->getPlaylistManager() : nullptr;
+  if (!mgr)
     return;
 
   m_refreshing = true;
@@ -1395,47 +1396,58 @@ void SeriesPanel::OnRefreshCatalog(wxCommandEvent &) {
     m_cards->SetEmptyMessage(_U("Loading catalog…"));
 
   const std::string plUuid = pl->getUniqueId();
-  const Playlist plCopy = *pl;
   wxWeakRef<SeriesPanel> weakThis(this);
   MainFrame *mf = m_mainFrame;
 
-  std::thread([weakThis, mf, db, client, plCopy, plUuid, hadCards]() {
-    std::atomic<bool> cancel{false};
-    const bool ok = client->RefreshAllSeries(plCopy, *db, nullptr, cancel);
+  const bool started = mgr->RefreshCatalogAsync(
+      plUuid, /*mask=*/4,
+      [weakThis, mf, plUuid,
+       hadCards](const std::string &uuid, int okMask,
+                 const PlaylistManager::LiveRefreshResult &) {
+        auto *s = weakThis.get();
+        if (!s || s->IsBeingDeleted())
+          return;
+        Playlist *cur = s->GetCurrentPlaylist();
+        if (!cur || cur->getUniqueId() != uuid)
+          return;
 
-    wxTheApp->CallAfter([weakThis, mf, plUuid, ok, hadCards]() {
-      auto *s = weakThis.get();
-      if (!s || s->IsBeingDeleted())
-        return;
-      Playlist *cur = s->GetCurrentPlaylist();
-      if (!cur || cur->getUniqueId() != plUuid)
-        return;
+        s->m_refreshing = false;
+        s->SetBusy(false);
 
-      s->m_refreshing = false;
-      s->SetBusy(false);
+        const bool ok = (okMask & 4) != 0;
 
-      if (mf && !mf->IsBeingDeleted()) {
-        mf->SetStatusText(ok ? _U("Series: catalog refreshed.")
-                             : _U("Series: catalog refresh failed."),
-                          0);
-      }
+        if (mf && !mf->IsBeingDeleted()) {
+          mf->SetStatusText(ok ? _U("Series: catalog refreshed.")
+                               : _U("Series: catalog refresh failed."),
+                            0);
+        }
 
-      if (!ok) {
-        // Error placeholder only when there were no cards.
-        if (!hadCards && s->m_cards)
-          s->m_cards->SetEmptyMessage(
-              _U("Failed to load catalog. Use \"Refresh catalog\" to retry."));
-        return;
-      }
+        if (!ok) {
+          // Error placeholder only when there were no cards.
+          if (!hadCards && s->m_cards)
+            s->m_cards->SetEmptyMessage(_U(
+                "Failed to load catalog. Use \"Refresh catalog\" to retry."));
+          return;
+        }
 
-      s->PopulateCategories();
-      if (!s->m_categoryIds.empty()) {
-        s->m_currentCategoryId = s->m_categoryIds[0];
-        s->LoadSeriesPage(true);
-        s->FocusFirstPoster();
-      }
-    });
-  }).detach();
+        s->PopulateCategories();
+        if (!s->m_categoryIds.empty()) {
+          s->m_currentCategoryId = s->m_categoryIds[0];
+          s->LoadSeriesPage(true);
+          s->FocusFirstPoster();
+        }
+      });
+
+  if (!started) {
+    // Слот занят (идёт авто-refresh того же ПЛ) — плейсхолдер снят,
+    // честный статус, дубля нет.
+    m_refreshing = false;
+    SetBusy(false);
+    if (!hadCards && m_cards)
+      m_cards->SetEmptyMessage(wxString());
+    if (mf && !mf->IsBeingDeleted())
+      mf->SetStatusText(_U("Series: catalog update already in progress."), 0);
+  }
 }
 
 void SeriesPanel::OnModeAll(wxCommandEvent &) {

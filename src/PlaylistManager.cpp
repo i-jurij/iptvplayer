@@ -40,6 +40,7 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
 static std::string wstringToUtf8(const std::wstring &ws) {
   wxString tmp(ws);
@@ -247,45 +248,64 @@ ErrorCode PlaylistManager::downloadUrl(const std::string &url,
   return ErrorCode::OK;
 }
 
-namespace {
-// RAII-флаг занятости типа. Auto-update проверяет перед запуском.
-struct AtomicFlagGuard {
-  std::atomic<bool> &flag;
-  explicit AtomicFlagGuard(std::atomic<bool> &f) : flag(f) {
-    flag.store(true, std::memory_order_release);
-  }
-  ~AtomicFlagGuard() { flag.store(false, std::memory_order_release); }
-  AtomicFlagGuard(const AtomicFlagGuard &) = delete;
-  AtomicFlagGuard &operator=(const AtomicFlagGuard &) = delete;
+// Определение вложенной структуры, forward-declared в .h.
+struct PlaylistManager::CatalogJob {
+  std::string uuid;
+  int mask = 0;
+  std::string mode;
+  Playlist plCopy;
+  std::shared_ptr<xtream::XtreamApiClient> client;
+  std::shared_ptr<xtream::XtreamDatabase> db;
+  std::shared_ptr<std::atomic<bool>> cancel;
+  std::shared_ptr<std::atomic<bool>> busyLive;
+  std::shared_ptr<std::atomic<bool>> busyVod;
+  std::shared_ptr<std::atomic<bool>> busySeries;
+  // Результат live-refresh для done-колбэка (shared_ptr — воркер пишет,
+  // CallAfter-ламбда читает; переживает воркер).
+  std::shared_ptr<LiveRefreshResult> liveRes =
+      std::make_shared<LiveRefreshResult>();
+  int okMask = 0;
+  CatalogRefreshDoneFn onDone;
 };
-} // namespace
+
+
+namespace {
+// RAII-флаг занятости per-uuid слота (shared: воркер может снять busy
+// после смерти PlaylistManager). Захват — под m_catalogSlotsMutex у
+// вызывающего; гвард только ставит/снимает флаг.
+struct SharedBusyGuard {
+  std::shared_ptr<std::atomic<bool>> flag;
+  explicit SharedBusyGuard(std::shared_ptr<std::atomic<bool>> f)
+      : flag(std::move(f)) {
+    if (flag)
+      flag->store(true, std::memory_order_release);
+  }
+  ~SharedBusyGuard() {
+    if (flag)
+      flag->store(false, std::memory_order_release);
+  }
+  SharedBusyGuard(const SharedBusyGuard &) = delete;
+  SharedBusyGuard &operator=(const SharedBusyGuard &) = delete;
+};
+
+// ---- Static cores (no this): сетевой refresh одного типа каталога. ----
 
 PlaylistManager::LiveRefreshResult
-PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
-  LiveRefreshResult result;
+RefreshLiveCatalogCore(xtream::XtreamApiClient *client,
+                       xtream::XtreamDatabase *db, const Playlist &playlist,
+                       const std::atomic<bool> &cancelFlag) {
+  PlaylistManager::LiveRefreshResult result;
   result.code = ErrorCode::Unknown;
 
-  if (!playlist.isXtream()) {
-    setLastError("RefreshLiveCatalog: not Xtream playlist");
+  if (!client || !db) {
+    LOG_WARN("RefreshLiveCatalogCore: client/db not available");
     return result;
   }
 
-  AtomicFlagGuard flagGuard(m_liveRefreshingAtomic);
-  if (!m_xtreamClient) {
-    setLastError("RefreshLiveCatalog: XtreamApiClient not initialized");
-    return result;
-  }
-
-  xtream::XtreamDatabase *db = GetXtreamDb(playlist);
-  if (!db) {
-    setLastError("RefreshLiveCatalog: cannot open xtream.db");
-    return result;
-  }
-
-  std::atomic<bool> cancel{false};
-  if (!m_xtreamClient->RefreshAllLive(const_cast<Playlist &>(playlist), *db,
-                                      nullptr, cancel)) {
-    setLastError("RefreshLiveCatalog: RefreshAllLive failed");
+  if (!client->RefreshAllLive(const_cast<Playlist &>(playlist), *db, nullptr,
+                              cancelFlag)) {
+    LOG_WARN("RefreshLiveCatalogCore: RefreshAllLive failed for '%s'",
+             playlist.getTitle().c_str());
     result.code = ErrorCode::NetworkError;
     return result;
   }
@@ -301,7 +321,7 @@ PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
 
   bool legacy = false;
   {
-    const std::string probeUrl = m_xtreamClient->BuildLiveUrl(
+    const std::string probeUrl = client->BuildLiveUrl(
         playlist, streams.front().streamId, streams.front().customSid, false);
     UrlAvailabilityResult probe =
         CheckUrlAvailability(probeUrl, "", 5, 1024 * 1024);
@@ -313,7 +333,7 @@ PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
     }
   }
 
-  const auto liveCats = m_xtreamClient->GetCategories(
+  const auto liveCats = client->GetCategories(
       playlist, xtream::XtreamApiClient::CategoryType::Live);
   std::unordered_map<int, std::string> liveCatName;
   liveCatName.reserve(liveCats.size());
@@ -331,8 +351,8 @@ PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
   const std::string plId = playlist.getUniqueId();
 
   for (const auto &s : streams) {
-    const std::string url = m_xtreamClient->BuildLiveUrl(
-        playlist, s.streamId, s.customSid, legacy);
+    const std::string url =
+        client->BuildLiveUrl(playlist, s.streamId, s.customSid, legacy);
     if (url.empty())
       continue;
 
@@ -358,6 +378,96 @@ PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
            "(legacy=%d)",
            plTitle.c_str(), result.channels.size(), legacy ? 1 : 0);
   return result;
+}
+
+bool RefreshVodCatalogCore(xtream::XtreamApiClient *client,
+                           xtream::XtreamDatabase *db, const Playlist &playlist,
+                           const std::atomic<bool> &cancelFlag) {
+  if (!client || !db) {
+    LOG_WARN("RefreshVodCatalogCore: client/db not available");
+    return false;
+  }
+
+  if (!client->RefreshAllVod(const_cast<Playlist &>(playlist), *db, nullptr,
+                             cancelFlag)) {
+    LOG_WARN("RefreshVodCatalogCore: RefreshAllVod failed for '%s'",
+             playlist.getTitle().c_str());
+    return false;
+  }
+
+  const auto vodCats =
+      client->GetCategories(playlist, xtream::XtreamApiClient::CategoryType::Vod);
+  for (const auto &c : vodCats) {
+    xtream::XtreamDatabase::Category cat;
+    cat.id = c.id;
+    cat.type = "vod";
+    cat.name = c.name;
+    db->UpsertCategory(cat);
+  }
+  LOG_INFO("PlaylistManager::RefreshVodCatalog: '%s' done (hasVod=%d)",
+           playlist.getTitle().c_str(), vodCats.empty() ? 0 : 1);
+  return true;
+}
+
+bool RefreshSeriesCatalogCore(xtream::XtreamApiClient *client,
+                              xtream::XtreamDatabase *db,
+                              const Playlist &playlist,
+                              const std::atomic<bool> &cancelFlag) {
+  if (!client || !db) {
+    LOG_WARN("RefreshSeriesCatalogCore: client/db not available");
+    return false;
+  }
+
+  if (!client->RefreshAllSeries(const_cast<Playlist &>(playlist), *db, nullptr,
+                                cancelFlag)) {
+    LOG_WARN("RefreshSeriesCatalogCore: RefreshAllSeries failed for '%s'",
+             playlist.getTitle().c_str());
+    return false;
+  }
+
+  const auto seriesCats = client->GetCategories(
+      playlist, xtream::XtreamApiClient::CategoryType::Series);
+  for (const auto &c : seriesCats) {
+    xtream::XtreamDatabase::Category cat;
+    cat.id = c.id;
+    cat.type = "series";
+    cat.name = c.name;
+    db->UpsertCategory(cat);
+  }
+  LOG_INFO("PlaylistManager::RefreshSeriesCatalog: '%s' done (hasSeries=%d)",
+           playlist.getTitle().c_str(), seriesCats.empty() ? 0 : 1);
+  return true;
+}
+} // namespace
+
+PlaylistManager::LiveRefreshResult
+PlaylistManager::RefreshLiveCatalog(const Playlist &playlist) {
+  LiveRefreshResult result;
+  result.code = ErrorCode::Unknown;
+
+  if (!playlist.isXtream()) {
+    setLastError("RefreshLiveCatalog: not Xtream playlist");
+    return result;
+  }
+
+  // Busy-флаг теперь per-uuid слот (был process-wide атомик). Ставится
+  // безусловно: путь UpdateOneThread не должен падать при идущем
+  // auto-refresh — как и раньше.
+  SharedBusyGuard busyGuard(CatalogBusyFlag(playlist.getUniqueId(), 1));
+
+  if (!m_xtreamClient) {
+    setLastError("RefreshLiveCatalog: XtreamApiClient not initialized");
+    return result;
+  }
+
+  xtream::XtreamDatabase *db = GetXtreamDb(playlist);
+  if (!db) {
+    setLastError("RefreshLiveCatalog: cannot open xtream.db");
+    return result;
+  }
+
+  std::atomic<bool> cancel{false};
+  return RefreshLiveCatalogCore(m_xtreamClient.get(), db, playlist, cancel);
 }
 
 int PlaylistManager::GetCatchupStyle(const Playlist &playlist) {
@@ -416,29 +526,10 @@ bool PlaylistManager::RefreshVodCatalog(const Playlist &playlist) {
   if (!db)
     return false;
 
-  AtomicFlagGuard flagGuard(m_vodRefreshingAtomic);
+  SharedBusyGuard busyGuard(CatalogBusyFlag(playlist.getUniqueId(), 2));
 
   std::atomic<bool> cancel{false};
-  if (!m_xtreamClient->RefreshAllVod(const_cast<Playlist &>(playlist), *db,
-                                     nullptr, cancel)) {
-    LOG_WARN("PlaylistManager::RefreshVodCatalog: RefreshAllVod failed for "
-             "'%s'",
-             playlist.getTitle().c_str());
-    return false;
-  }
-
-  const auto vodCats = m_xtreamClient->GetCategories(
-      playlist, xtream::XtreamApiClient::CategoryType::Vod);
-  for (const auto &c : vodCats) {
-    xtream::XtreamDatabase::Category cat;
-    cat.id = c.id;
-    cat.type = "vod";
-    cat.name = c.name;
-    db->UpsertCategory(cat);
-  }
-  LOG_INFO("PlaylistManager::RefreshVodCatalog: '%s' done (hasVod=%d)",
-           playlist.getTitle().c_str(), vodCats.empty() ? 0 : 1);
-  return true;
+  return RefreshVodCatalogCore(m_xtreamClient.get(), db, playlist, cancel);
 }
 
 bool PlaylistManager::RefreshSeriesCatalog(const Playlist &playlist) {
@@ -448,29 +539,10 @@ bool PlaylistManager::RefreshSeriesCatalog(const Playlist &playlist) {
   if (!db)
     return false;
 
-  AtomicFlagGuard flagGuard(m_seriesRefreshingAtomic);
+  SharedBusyGuard busyGuard(CatalogBusyFlag(playlist.getUniqueId(), 4));
 
   std::atomic<bool> cancel{false};
-  if (!m_xtreamClient->RefreshAllSeries(const_cast<Playlist &>(playlist), *db,
-                                        nullptr, cancel)) {
-    LOG_WARN("PlaylistManager::RefreshSeriesCatalog: RefreshAllSeries failed "
-             "for '%s'",
-             playlist.getTitle().c_str());
-    return false;
-  }
-
-  const auto seriesCats = m_xtreamClient->GetCategories(
-      playlist, xtream::XtreamApiClient::CategoryType::Series);
-  for (const auto &c : seriesCats) {
-    xtream::XtreamDatabase::Category cat;
-    cat.id = c.id;
-    cat.type = "series";
-    cat.name = c.name;
-    db->UpsertCategory(cat);
-  }
-  LOG_INFO("PlaylistManager::RefreshSeriesCatalog: '%s' done (hasSeries=%d)",
-           playlist.getTitle().c_str(), seriesCats.empty() ? 0 : 1);
-  return true;
+  return RefreshSeriesCatalogCore(m_xtreamClient.get(), db, playlist, cancel);
 }
 
 ErrorCode PlaylistManager::RefreshXtreamCatalog(Playlist *playlist) {
@@ -1290,6 +1362,15 @@ ErrorCode PlaylistManager::removePlaylist(size_t index, bool removeSource) {
   std::string title = pl->getTitle();
   const std::string uuid = pl->getUniqueId();
 
+  // Отменить async-refresh каталога этого ПЛ до закрытия БД: воркер
+  // завершится в пределах текущего HTTP-запроса и не станет писать в
+  // закрываемую БД. Слот удаляем — uuid больше не существует.
+  CancelCatalogRefresh(uuid);
+  {
+    std::lock_guard<std::mutex> lock(m_catalogSlotsMutex);
+    m_catalogSlots.erase(uuid);
+  }
+
   // закрыть и удалить xtream.db до удаления файлов плейлиста.
   CloseAndRemoveXtreamDb(uuid);
 
@@ -1965,49 +2046,223 @@ int PlaylistManager::ComputeDueMask(const Playlist &pl) {
   return mask;
 }
 
-void PlaylistManager::RunCatalogRefresh(const std::string &uuid, int mask) {
-  if (mask == 0)
-    return;
-  Playlist *pl = findByUniqueId(uuid);
-  if (!pl || !pl->isXtream())
-    return;
+std::string PlaylistManager::CurrentCatalogMode() const {
+  return m_configManager ? m_configManager->getSetting(
+                               "xtream_catalog_update_mode", "parallel")
+                         : std::string("parallel");
+}
 
-  const std::string mode = m_configManager
-                               ? m_configManager->getSetting(
-                                     "xtream_catalog_update_mode", "parallel")
-                               : "parallel";
-
-  if (mode == "sequential") {
-    if ((mask & 1) && !m_liveRefreshingAtomic.load())
-      RefreshLiveCatalog(*pl);
-    if ((mask & 2) && !m_vodRefreshingAtomic.load())
-      RefreshVodCatalog(*pl);
-    if ((mask & 4) && !m_seriesRefreshingAtomic.load())
-      RefreshSeriesCatalog(*pl);
-  } else {
-    std::vector<std::thread> threads;
-    if ((mask & 1) && !m_liveRefreshingAtomic.load()) {
-      threads.emplace_back([this, pl]() { RefreshLiveCatalog(*pl); });
-    }
-    if ((mask & 2) && !m_vodRefreshingAtomic.load()) {
-      threads.emplace_back([this, pl]() { RefreshVodCatalog(*pl); });
-    }
-    if ((mask & 4) && !m_seriesRefreshingAtomic.load()) {
-      threads.emplace_back([this, pl]() { RefreshSeriesCatalog(*pl); });
-    }
-    for (auto &t : threads)
-      t.join();
+std::shared_ptr<std::atomic<bool>>
+PlaylistManager::CatalogBusyFlag(const std::string &uuid, int maskBit) {
+  std::lock_guard<std::mutex> lock(m_catalogSlotsMutex);
+  CatalogSlot &slot = m_catalogSlots[uuid];
+  switch (maskBit) {
+  case 1:
+    return slot.busyLive;
+  case 2:
+    return slot.busyVod;
+  default:
+    return slot.busySeries;
   }
+}
 
-  CatalogUpdatedFn cb;
+// ---- Async catalog refresh ----
+
+void PlaylistManager::ReleaseJobSlots(CatalogJob &job) {
+  if (job.busyLive)
+    job.busyLive->store(false, std::memory_order_release);
+  if (job.busyVod)
+    job.busyVod->store(false, std::memory_order_release);
+  if (job.busySeries)
+    job.busySeries->store(false, std::memory_order_release);
+}
+
+std::shared_ptr<PlaylistManager::CatalogJob>
+PlaylistManager::BuildCatalogJob(const std::string &uuid, int mask,
+                                 const std::string &mode,
+                                 CatalogRefreshDoneFn onDone) {
+  if (uuid.empty() || mask == 0)
+    return nullptr;
+
+  // Снапшот плейлиста под локом. Копируем только метаданные — каналы
+  // воркеру не нужны (live-каналы возвращаются в LiveRefreshResult,
+  // который в async-пути не используется; UI перечитывает их из БД).
+  Playlist plCopy;
   {
-    std::lock_guard<std::mutex> lock(m_catalogCallbackMutex);
-    cb = m_catalogUpdatedCallback;
+    std::lock_guard<std::mutex> lock(m_playlistsMutex);
+    Playlist *pl = nullptr;
+    for (const auto &p : m_playlists) {
+      if (p && p->getUniqueId() == uuid) {
+        pl = p.get();
+        break;
+      }
+    }
+    if (!pl || !pl->isXtream())
+      return nullptr;
+    plCopy = *pl;
   }
-  if (cb && wxTheApp) {
-    const std::string uuidCopy = uuid;
-    wxTheApp->CallAfter([cb, uuidCopy, mask]() { cb(uuidCopy, mask); });
+  plCopy.setChannels({});
+
+  // БД открываем на потоке вызова (не в воркере): shared_ptr переживает
+  // воркер и удаление слота.
+  std::shared_ptr<xtream::XtreamDatabase> db = GetXtreamDbShared(plCopy);
+  if (!db)
+    return nullptr;
+
+  auto job = std::make_shared<CatalogJob>();
+  job->uuid = uuid;
+  job->mask = mask;
+  job->mode = mode;
+  job->plCopy = std::move(plCopy);
+  job->client = m_xtreamClient;
+  job->db = std::move(db);
+  job->cancel = std::make_shared<std::atomic<bool>>(false);
+  job->onDone = std::move(onDone);
+
+  // Захват слотов: все проверки + установки под одним мьютексом —
+  // check-then-act гонка между планировщиком и ручными входами устранена.
+  // Частичный захват невозможен: сначала проверяем ВСЕ запрошенные типы,
+  // только потом ставим хоть один.
+  {
+    std::lock_guard<std::mutex> lock(m_catalogSlotsMutex);
+    CatalogSlot &slot = m_catalogSlots[uuid];
+    if ((mask & 1) && slot.busyLive->load(std::memory_order_acquire))
+      return nullptr;
+    if ((mask & 2) && slot.busyVod->load(std::memory_order_acquire))
+      return nullptr;
+    if ((mask & 4) && slot.busySeries->load(std::memory_order_acquire))
+      return nullptr;
+    if (mask & 1) {
+      slot.busyLive->store(true, std::memory_order_release);
+      job->busyLive = slot.busyLive;
+    }
+    if (mask & 2) {
+      slot.busyVod->store(true, std::memory_order_release);
+      job->busyVod = slot.busyVod;
+    }
+    if (mask & 4) {
+      slot.busySeries->store(true, std::memory_order_release);
+      job->busySeries = slot.busySeries;
+    }
+    slot.cancel = job->cancel;
   }
+  return job;
+}
+
+void PlaylistManager::RunCatalogJobs(
+    std::shared_ptr<std::vector<std::shared_ptr<CatalogJob>>> jobs) {
+  if (!jobs)
+    return;
+  for (auto &job : *jobs) {
+    if (!job || !job->client || !job->db)
+      continue;
+
+    if (job->cancel->load(std::memory_order_acquire)) {
+      ReleaseJobSlots(*job);
+      continue;
+    }
+
+    const bool wantLive = (job->mask & 1) != 0;
+    const bool wantVod = (job->mask & 2) != 0;
+    const bool wantSeries = (job->mask & 4) != 0;
+
+    int okMask = 0;
+    auto runLive = [&job, &okMask]() {
+      auto res = RefreshLiveCatalogCore(job->client.get(), job->db.get(),
+                                        job->plCopy, *job->cancel);
+      *job->liveRes = std::move(res);
+      if (job->liveRes->code != ErrorCode::OK) {
+        LOG_WARN("CatalogJob: live refresh failed for '%s'",
+                 job->plCopy.getTitle().c_str());
+        return;
+      }
+      okMask |= 1;
+    };
+    auto runVod = [&job, &okMask]() {
+      if (RefreshVodCatalogCore(job->client.get(), job->db.get(), job->plCopy,
+                                *job->cancel))
+        okMask |= 2;
+      else
+        LOG_WARN("CatalogJob: vod refresh failed for '%s'",
+                 job->plCopy.getTitle().c_str());
+    };
+    auto runSeries = [&job, &okMask]() {
+      if (RefreshSeriesCatalogCore(job->client.get(), job->db.get(),
+                                   job->plCopy, *job->cancel))
+        okMask |= 4;
+      else
+        LOG_WARN("CatalogJob: series refresh failed for '%s'",
+                 job->plCopy.getTitle().c_str());
+    };
+
+    // sequential/parallel между типами — как в старом RunCatalogRefresh;
+    // join строго внутри воркера (~PlaylistManager мгновенный).
+    if (job->mode == "sequential") {
+      if (wantLive)
+        runLive();
+      if (wantVod)
+        runVod();
+      if (wantSeries)
+        runSeries();
+    } else {
+      std::vector<std::thread> threads;
+      if (wantLive)
+        threads.emplace_back(runLive);
+      if (wantVod)
+        threads.emplace_back(runVod);
+      if (wantSeries)
+        threads.emplace_back(runSeries);
+      for (auto &t : threads)
+        t.join();
+    }
+
+    job->okMask = okMask;
+    ReleaseJobSlots(*job);
+  }
+
+  // Done-колбэки — по одному на джоб, после освобождения слотов.
+  for (auto &job : *jobs) {
+    if (!job || !job->onDone || !wxTheApp)
+      continue;
+    wxTheApp->CallAfter(
+        [onDone = job->onDone, uuid = job->uuid, okMask = job->okMask,
+         liveRes = job->liveRes]() { onDone(uuid, okMask, *liveRes); });
+  }
+}
+
+bool PlaylistManager::RefreshCatalogAsync(const std::string &uuid, int mask,
+                                          CatalogRefreshDoneFn onDone) {
+  if (mask == 0)
+    return true; // нечего обновлять — не busy, не ошибка
+
+  auto jobs = std::make_shared<std::vector<std::shared_ptr<CatalogJob>>>();
+  auto job =
+      BuildCatalogJob(uuid, mask, CurrentCatalogMode(), std::move(onDone));
+  if (!job)
+    return false; // слот занят (или плейлист недоступен) — lazy-on-busy
+
+  jobs->push_back(std::move(job));
+  try {
+    std::thread([jobs]() { RunCatalogJobs(jobs); }).detach();
+  } catch (const std::system_error &e) {
+    if (!jobs->empty() && (*jobs)[0])
+      ReleaseJobSlots(*(*jobs)[0]);
+    setLastError(std::string("Cannot start catalog refresh thread: ") +
+                 e.what());
+    return false;
+  }
+  return true;
+}
+
+void PlaylistManager::CancelCatalogRefresh(const std::string &uuid) {
+  if (uuid.empty())
+    return;
+  std::lock_guard<std::mutex> lock(m_catalogSlotsMutex);
+  auto it = m_catalogSlots.find(uuid);
+  if (it == m_catalogSlots.end())
+    return;
+  if (it->second.cancel)
+    it->second.cancel->store(true, std::memory_order_release);
 }
 
 void PlaylistManager::CheckCatalogDueForAll() {
@@ -2027,6 +2282,18 @@ void PlaylistManager::CheckCatalogDueForAll() {
     }
   }
 
+  CatalogUpdatedFn cb;
+  {
+    std::lock_guard<std::mutex> lock(m_catalogCallbackMutex);
+    cb = m_catalogUpdatedCallback;
+  }
+
+  const std::string mode = CurrentCatalogMode();
+
+  // Собираем джобы всех due-плейлистов сразу (слоты захватываются на этом
+  // потоке), затем ОДИН detached-воркер обходит их по очереди. Scheduler
+  // возвращается мгновенно — ~PlaylistManager больше не ждёт сети.
+  auto jobs = std::make_shared<std::vector<std::shared_ptr<CatalogJob>>>();
   for (const auto &kv : snapshot) {
     const std::string &uuid = kv.first;
     Playlist *pl = findByUniqueId(uuid);
@@ -2037,7 +2304,33 @@ void PlaylistManager::CheckCatalogDueForAll() {
       continue;
     LOG_INFO("Catalog auto-update: '%s' due (mask=%d)", kv.second.c_str(),
              mask);
-    RunCatalogRefresh(uuid, mask);
+    // okMask из воркера идёт в cb как есть: OnXtreamCatalogAutoUpdated
+    // перезагружает только успешно обновлённые типы (провал — каталог
+    // остаётся прежним, молча). Live-результат в cb не передаём:
+    // авто-update не перенаправляет каналы в UI — UI перечитывает из БД.
+    CatalogRefreshDoneFn done = [cb](const std::string &u, int m,
+                                     const LiveRefreshResult &) {
+      if (cb)
+        cb(u, m);
+    };
+    auto job = BuildCatalogJob(uuid, mask, mode, std::move(done));
+    if (job)
+      jobs->push_back(std::move(job));
+    else
+      LOG_INFO("Catalog auto-update: '%s' busy, skipped this tick",
+               kv.second.c_str());
+  }
+  if (jobs->empty())
+    return;
+
+  try {
+    std::thread([jobs]() { RunCatalogJobs(jobs); }).detach();
+  } catch (const std::system_error &e) {
+    for (auto &job : *jobs) {
+      if (job)
+        ReleaseJobSlots(*job);
+    }
+    LOG_WARN("CheckCatalogDueForAll: cannot start worker: %s", e.what());
   }
 }
 

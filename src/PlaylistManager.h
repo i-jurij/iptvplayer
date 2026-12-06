@@ -188,17 +188,52 @@ public:
   void StopCatalogAutoUpdate();
   void RestartCatalogAutoUpdate();
 
+  // Асинхронный refresh каталога одного Xtream-плейлиста (detached-воркер
+  // на снапшотах, join внутрь воркера — ~PlaylistManager мгновенный).
+  // mask = 1=Live, 2=VOD, 4=Series (комбинируется).
+  // Возвращает false, если слот (uuid, тип) уже занят: вызывающий не должен
+  // вешать «Loading catalog…», а показать данные из БД (lazy-on-busy).
+  // onDone (опционально) вызывается через CallAfter по завершении воркера —
+  // и при успехе, и при провале. okMask — биты только УСПЕШНО завершённых
+  // типов: okMask == запрошенная mask → полный успех; okMask == 0 → полный
+  // провал; промежуточное — частичный. live — результат live-refresh:
+  // валиден (code/channels) только если запрошен бит 1; при провале live
+  // channels невалиден (см. комментарий LiveRefreshResult).
+  using CatalogRefreshDoneFn =
+      std::function<void(const std::string &, int, const LiveRefreshResult &)>;
+  bool RefreshCatalogAsync(const std::string &uuid, int mask,
+                           CatalogRefreshDoneFn onDone = nullptr);
+  // Отменить текущий async-refresh каталога плейлиста. Воркер завершается
+  // в пределах текущего HTTP-запроса (флаги проверяются между попытками).
+  // Безопасен из любого потока. Не влияет на путь UpdateOneThread
+  // (RefreshXtreamCatalog) — тот держит свои локальные флаги.
+  void CancelCatalogRefresh(const std::string &uuid);
+
   // Callback для UI: (uuid, mask), где mask = 1=Live, 2=VOD, 4=Series.
   // Вызывается через wxTheApp->CallAfter (в main-потоке).
   using CatalogUpdatedFn = std::function<void(const std::string &, int)>;
   void SetCatalogUpdatedCallback(CatalogUpdatedFn fn);
 
 private:
-  // per-type флаги занятости. Ставятся внутри Refresh*Catalog,
-  // снимаются RAII. Auto-update пропускает тип, если флаг уже true.
-  std::atomic<bool> m_liveRefreshingAtomic{false};
-  std::atomic<bool> m_vodRefreshingAtomic{false};
-  std::atomic<bool> m_seriesRefreshingAtomic{false};
+  // Per-uuid слоты занятости каталога (маска: 1=Live, 2=VOD, 4=Series).
+  // Каждый busy-флаг — отдельный shared_ptr<atomic>: воркер держит копию
+  // и снимает busy по завершении, даже если PlaylistManager разрушен или
+  // слот удалён из карты. Захват — под m_catalogSlotsMutex (check+set
+  // атомарны относительно других захватов), гонка check-then-act старых
+  // process-wide AtomicFlagGuard-ов устранена.
+  struct CatalogSlot {
+    std::shared_ptr<std::atomic<bool>> busyLive =
+        std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> busyVod =
+        std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> busySeries =
+        std::make_shared<std::atomic<bool>>(false);
+    // cancel создаётся при первом async-захвате; CancelCatalogRefresh
+    // ставит его, воркер завершается в пределах текущего HTTP-запроса.
+    std::shared_ptr<std::atomic<bool>> cancel;
+  };
+  std::unordered_map<std::string, CatalogSlot> m_catalogSlots;
+  mutable std::mutex m_catalogSlotsMutex;
 
   // VOD и Series — отдельные refresh-методы (для sequential и parallel).
   bool RefreshVodCatalog(const Playlist &playlist);
@@ -214,12 +249,27 @@ private:
   CatalogUpdatedFn m_catalogUpdatedCallback;
   std::mutex m_catalogCallbackMutex;
 
-  // Проверить все Xtream-плейлисты на due и запустить refresh.
+  // Проверить все Xtream-плейлисты на due и запустить refresh
+  // (один detached-воркер на все due-плейлисты, обход по очереди).
   void CheckCatalogDueForAll();
-  // Запустить refresh для одного плейлиста по маске типов.
-  void RunCatalogRefresh(const std::string &uuid, int mask);
   // Определить, какие типы просрочены (возвращает маску).
   int ComputeDueMask(const Playlist &pl);
+
+  // Async catalog refresh (замена RunCatalogRefresh/AtomicFlagGuard).
+  // Снапшотный воркер по выкройке AddFromUrlJob: только job-поля, никогда
+  // не `this`. Слоты захватываются в BuildCatalogJob на потоке вызова
+  // (scheduler / UI), снимаются воркером по завершении.
+  struct CatalogJob;
+  std::string CurrentCatalogMode() const;
+  std::shared_ptr<std::atomic<bool>> CatalogBusyFlag(const std::string &uuid,
+                                                     int maskBit);
+  std::shared_ptr<CatalogJob>
+  BuildCatalogJob(const std::string &uuid, int mask, const std::string &mode,
+                  CatalogRefreshDoneFn onDone);
+  static void
+  RunCatalogJobs(std::shared_ptr<std::vector<std::shared_ptr<CatalogJob>>>
+                     jobs);
+  static void ReleaseJobSlots(CatalogJob &job);
   // Полный рефреш Xtream-каталога: RefreshAllLive + RefreshAllVod +
   // RefreshAllSeries + категории. Мутирует playlist->setChannels() и
   // setHasVod/setHasSeries. Вызывается из updatePlaylist (фоновый поток

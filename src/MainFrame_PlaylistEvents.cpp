@@ -98,6 +98,16 @@ void MainFrame::OpenPlaylistInternal(int playlistIndex) {
   }
 
   // --- Запоминаем новый плейлист и переключаем UI ---
+  // Отменить async-refresh каталога предыдущего ПЛ ДО перезаписи индекса:
+  // воркер завершится в пределах текущего HTTP-запроса и не будет писать
+  // в БД плейлиста, который сейчас переключается.
+  if (m_loadedPlaylistIndex >= 0 && m_loadedPlaylistIndex != playlistIndex) {
+    if (Playlist *oldPl = GetPlaylistByIndex(m_loadedPlaylistIndex)) {
+      if (auto *mgr = getPlaylistManager())
+        mgr->CancelCatalogRefresh(oldPl->getUniqueId());
+    }
+  }
+
   m_loadedPlaylistIndex = playlistIndex;
   m_loadedPlaylistName = pl->getTitle();
 
