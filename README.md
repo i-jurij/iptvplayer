@@ -6,25 +6,32 @@ An IPTV player with M3U/M3U8, PLS, XSPF, ASX, JSON and Xtream Codes playlist sup
 
 ## Screenshots
 
-### Playlists
+<table>
+<tr>
+<td><a href="docs/screenshots/playlists.png"><img src="docs/screenshots/playlists.png" width="360" alt="Playlists"></a></td>
+<td><a href="docs/screenshots/channels.png"><img src="docs/screenshots/channels.png" width="360" alt="Channels"></a></td>
+</tr>
+</table>
 
-<a href="docs/screenshots/playlists.png"><img src="docs/screenshots/playlists.png" width="720" alt="Playlists"></a>
+<table>
+<tr>
+<td><a href="docs/screenshots/favorites.png"><img src="docs/screenshots/favorites.png" width="360" alt="Favorites"></a></td>
+<td><a href="docs/screenshots/movies.png"><img src="docs/screenshots/movies.png" width="360" alt="Movies"></a></td>
+</tr>
+</table>
 
-### Channels
+<table>
+<tr>
+<td><a href="docs/screenshots/series.png"><img src="docs/screenshots/series.png" width="360" alt="Series"></a></td>
+<td><a href="docs/screenshots/video.png"><img src="docs/screenshots/video.png" width="360" alt="Video player"></a></td>
+</tr>
+</table>
 
-<a href="docs/screenshots/channels.png"><img src="docs/screenshots/channels.png" width="720" alt="Channels"></a>
-
-### Favorites
-
-<a href="docs/screenshots/favorites.png"><img src="docs/screenshots/favorites.png" width="720" alt="Favorites"></a>
-
-### Video Player
-
-<a href="docs/screenshots/video.png"><img src="docs/screenshots/video.png" width="720" alt="Video player"></a>
-
-### EPG Program
-
-<a href="docs/screenshots/program.png"><img src="docs/screenshots/program.png" width="720" alt="EPG Program"></a>
+<table>
+<tr>
+<td><a href="docs/screenshots/program.png"><img src="docs/screenshots/program.png" width="360" alt="EPG Program"></a></td>
+</tr>
+</table>
 
 ---
 
