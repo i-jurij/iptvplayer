@@ -7,6 +7,8 @@
 #include <wx/stattext.h>
 #include <wx/string.h>
 
+class wxScrolledWindow;
+
 namespace xtream {
 
 // Word-wrap a wxStaticText to fit within maxWidth, set its min size,
@@ -43,4 +45,18 @@ std::string ExtractYearFromInfoJson(const std::string &json);
 // Пустое name → только фон. Используется VodInfoMovies/VodInfoSeries,
 // когда картинки нет, она грузится или постеры отключены.
 wxBitmap MakePosterFallback(const wxSize &size, const wxString &name);
+
+// Status overlay ("Loading…", error) rendered in the plot block instead
+// of the plot text. Shared by VodInfoMovies / VodInfoSeries.
+// Cleared by the next SetVod()/SetSeries()/Clear() — no explicit dismissal.
+// wxScrolledWindow форвард-объявлен выше (глобальная область).
+void ShowStatusInPlot(wxStaticText *plotHeader, wxStaticText *plotText,
+                      wxScrolledWindow *scroll, const wxString &msg);
+
+// True if posters are allowed by current MainFrame settings.
+// Определение в VodInfoCommon.cpp (нужен полный тип MainFrame).
+bool PostersAllowedByOwner(const wxWindow *w);
+
+// UTF-8 std::string → wxString. Общий хелпер info-панелей.
+inline wxString Str(const std::string &s) { return wxString::FromUTF8(s); }
 } // namespace xtream

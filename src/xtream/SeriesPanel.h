@@ -125,6 +125,14 @@ private:
    void OnBackClicked(wxCommandEvent &event);
 
    void OnSeriesInfoSelected(const std::string &mediaKey, size_t index);
+   // Debounced info fetch (mirror of MainFrame Movies logic).
+   void OnInfoDebounceTick(wxTimerEvent &event);
+   void StartSeriesInfoFetch(int64_t seriesId);
+   // Рендер сериала из БД: общий путь cache-hit ветки OnSeriesInfoSelected,
+   // тика дебаунса и success-завершения фетча (FetchSeriesInfo сам пишет
+   // infoJson в БД). Обновляет m_infoSeriesName, счётчики сезонов/эпизодов
+   // и resume. Возвращает true, если infoJson в БД непуст (cache-hit).
+   bool ShowSeriesInfoFromDb(int64_t seriesId);
    void OnSeriesPlay(const std::string &mediaKey, size_t index);
    void OnSeriesPlayEpisode(int64_t seriesId, int season, int episodeNum,
                             bool fromBeginning);
@@ -184,6 +192,13 @@ private:
   VodInfoSeries *m_infoPanel = nullptr;
   int64_t m_infoSeriesId = 0;
   wxString m_infoSeriesName;
+  // --- Debounced series info fetch (same pattern as Movies) ---
+  // Клик по uncached-постеру не стартует fetch немедленно: id кладётся в
+  // pending, через 200 мс тик решает — актуален ли элемент и свободен ли
+  // слот. Серия быстрых кликов даёт ровно один fetch (последний элемент).
+  wxTimer m_infoDebounce;
+  int64_t m_pendingInfoSeriesId = 0; // id, ожидающий старта (0 = нет)
+  int64_t m_activeInfoFetchId = 0;   // id fetch'а в полёте (0 = слот свободен)
 
   std::vector<int> m_categoryIds;
   int m_currentCategoryId = 0;

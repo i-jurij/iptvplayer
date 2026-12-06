@@ -137,12 +137,18 @@ public:
   // При отсутствии info — весь response. При повторном открытии UI
   // читает через XtreamDatabase::GetVodInfo (кэш в БД).
   // outJson — заполняется при успехе; пустая строка при ошибке.
+  // Однопопытный intentionally (maxAttempts=1): fetch-слот UI не должен
+  // удерживаться retry-лупами; повтор — действием пользователя
+  // (клик/Space по постеру).
   bool FetchVodInfo(const Playlist &pl, int64_t streamId, XtreamDatabase &db,
                     std::string &outJson, const std::atomic<bool> &cancelFlag);
 
   // get_series_info: DOM-парсинг, нормализация episodes (dict/list),
   // атомарная замена seasons+episodes через InsertSeriesInfo.
   // Если seasons пуст — синтезируется из episodes.
+  // Однопопытный intentionally (maxAttempts=1): fetch-слот UI не должен
+  // удерживаться retry-лупами; повтор — действием пользователя
+  // (клик/Space по постеру).
   bool FetchSeriesInfo(const Playlist &pl, int64_t seriesId, XtreamDatabase &db,
                        ProgressFn progress,
                        const std::atomic<bool> &cancelFlag);
@@ -190,9 +196,13 @@ public:
   // Как HttpGet, но использует переданный cancelFlag для отмены HTTP-трансфера
   // вместо общего m_cancel. Позволяет параллельным операциям (refresh/fetch)
   // не сбрасывать флаг друг друга.
+  // maxAttempts — число попыток при 5xx/transient network (по умолчанию 3,
+  // backoff 2/4s + jitter, как было). Передавайте 1, чтобы отключить retry —
+  // так делают info-пути (FetchVodInfo/FetchSeriesInfo).
   HttpResponse HttpGetWithCancel(const Playlist &pl, const std::string &url,
                                  int timeoutSec,
-                                 const std::atomic<bool> &cancelFlag);
+                                 const std::atomic<bool> &cancelFlag,
+                                 int maxAttempts = 3);
 
   // Streaming GET через pipe + rapidjson::FileReadStream.
   // handler парсит поток инкрементально (SAX). Память O(1) от размера JSON.

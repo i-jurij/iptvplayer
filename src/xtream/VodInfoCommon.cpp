@@ -1,11 +1,15 @@
 #include "xtream/VodInfoCommon.h"
 
+#include "MainFrame.h"
+
 #include <rapidjson/document.h>
 
 #include <wx/dcmemory.h>
 #include <wx/font.h>
+#include <wx/scrolwin.h>
 #include <wx/settings.h>
 #include <wx/tokenzr.h>
+#include <wx/utils.h>
 
 #include <algorithm>
 #include <cctype>
@@ -241,6 +245,26 @@ wxBitmap MakePosterFallback(const wxSize &size, const wxString &name) {
 
   mdc.SelectObject(wxNullBitmap);
   return bmp;
+}
+
+void ShowStatusInPlot(wxStaticText *plotHeader, wxStaticText *plotText,
+                      wxScrolledWindow *scroll, const wxString &msg) {
+  if (plotHeader)
+    plotHeader->Hide();
+  if (plotText) {
+    plotText->SetLabel(msg);
+    plotText->Show();
+  }
+  if (scroll) {
+    scroll->Layout();
+    scroll->FitInside();
+  }
+}
+
+bool PostersAllowedByOwner(const wxWindow *w) {
+  wxWindow *tlw = wxGetTopLevelParent(const_cast<wxWindow *>(w));
+  const MainFrame *mf = dynamic_cast<const MainFrame *>(tlw);
+  return mf ? mf->AreLogosEnabled() : true;
 }
 
 } // namespace xtream

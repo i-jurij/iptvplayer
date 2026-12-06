@@ -112,6 +112,10 @@ void SeriesPanel::BuildUi() {
   SetSizer(sizer);
 
   Bind(wxEVT_CHAR_HOOK, &SeriesPanel::OnEscapeKey, this);
+
+  m_infoDebounce.SetOwner(this);
+  Bind(wxEVT_TIMER, &SeriesPanel::OnInfoDebounceTick, this,
+       m_infoDebounce.GetId());
 }
 
 void SeriesPanel::BuildSeriesListPage() {
@@ -624,6 +628,14 @@ void SeriesPanel::Reset() {
   m_loading = false;
   m_refreshing = false;
   m_seriesAutoRefreshStarted = false;
+
+  // Debounced info fetch: остановить таймер и очистить pending/slot;
+  // info-панель — в исходное состояние (id старого ПЛ невалиден).
+  m_infoDebounce.Stop();
+  m_pendingInfoSeriesId = 0;
+  m_activeInfoFetchId = 0;
+  if (m_infoPanel)
+    m_infoPanel->Clear();
 
   if (m_cards) {
     m_cards->SetItems({});
@@ -2057,12 +2069,28 @@ void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
   if (seriesId <= 0 || !m_infoPanel)
     return;
 
+  m_infoSeriesId = seriesId;
+
+  // Cache hit — рендер из БД. false также при недоступной БД: тик
+  // перепроверит guards и снимет pending.
+  if (ShowSeriesInfoFromDb(seriesId))
+    return;
+
+  // Info not cached: arm the debounce instead of fetching immediately.
+  // Repeated clicks just overwrite pending and restart the timer —
+  // one fetch for a whole burst of clicks.
+  m_pendingInfoSeriesId = seriesId;
+  m_infoDebounce.StartOnce(200);
+}
+
+bool SeriesPanel::ShowSeriesInfoFromDb(int64_t seriesId) {
+  if (seriesId <= 0 || !m_infoPanel)
+    return false;
+
   auto *db = GetDb();
   Playlist *pl = GetCurrentPlaylist();
   if (!db || !pl)
-    return;
-
-  m_infoSeriesId = seriesId;
+    return false;
 
   const auto series = db->GetSeries(seriesId);
   m_infoSeriesName = wxString::FromUTF8(series.name);
@@ -2081,63 +2109,97 @@ void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
   int seasonCount = static_cast<int>(seasons.size());
   int episodeCount = 0;
   for (const auto &s : seasons) {
-    episodeCount += static_cast<int>(
-        db->GetEpisodes(seriesId, s.seasonNumber).size());
+    episodeCount +=
+        static_cast<int>(db->GetEpisodes(seriesId, s.seasonNumber).size());
   }
   m_infoPanel->SetSeasonEpisodeCounts(seasonCount, episodeCount);
 
   m_infoPanel->SetSeries(series, infoJson, pl->getTitle(), resume);
+  return !infoJson.empty();
+}
 
-  if (!infoJson.empty())
+void SeriesPanel::OnInfoDebounceTick(wxTimerEvent &) {
+  m_infoDebounce.Stop();
+
+  // Элемент больше не текущий (переход, Reset, сменa ПЛ) — pending неактуален.
+  if (m_pendingInfoSeriesId == 0 || m_pendingInfoSeriesId != m_infoSeriesId) {
+    m_pendingInfoSeriesId = 0;
+    return;
+  }
+  const int64_t seriesId = m_pendingInfoSeriesId;
+
+  // Перепроверка кеша: infoJson мог заполниться, пока шёл таймер
+  // (например, DrillIntoSeries по тому же сериалу).
+  if (ShowSeriesInfoFromDb(seriesId)) {
+    m_pendingInfoSeriesId = 0;
+    return;
+  }
+
+  // Слот занят: pending остаётся, стартует по завершении текущего fetch'а.
+  if (m_activeInfoFetchId != 0)
     return;
 
+  m_infoPanel->ShowStatusMessage(_U("Loading…"));
+  m_pendingInfoSeriesId = 0;
+  m_activeInfoFetchId = seriesId;
+  StartSeriesInfoFetch(seriesId);
+}
+
+void SeriesPanel::StartSeriesInfoFetch(int64_t seriesId) {
+  if (seriesId <= 0)
+    return;
+
+  Playlist *pl = GetCurrentPlaylist();
   auto dbShared = GetDbShared();
   auto *client = GetClient();
-  if (!client || !dbShared)
+  if (!pl || !client || !dbShared)
     return;
 
-  const Playlist plCopy = *pl;
   const std::string plUuid = pl->getUniqueId();
-  const wxString plTitle = pl->getTitle();
+  const Playlist plCopy = *pl;
   wxWeakRef<SeriesPanel> weakThis(this);
 
-  std::thread([weakThis, dbShared, client, plCopy, seriesId, plUuid,
-               plTitle]() {
+  std::thread([weakThis, dbShared, client, plCopy, seriesId, plUuid]() {
     std::atomic<bool> cancel{false};
-    const bool ok = client->FetchSeriesInfo(plCopy, seriesId, *dbShared,
-                                            nullptr, cancel);
-    if (!ok)
-      return;
-    const std::string info = dbShared->GetSeriesInfoJson(seriesId);
-    if (info.empty())
-      return;
+    // FetchSeriesInfo сам пишет infoJson в БД; UI читает оттуда.
+    const bool ok =
+        client->FetchSeriesInfo(plCopy, seriesId, *dbShared, nullptr, cancel);
 
-    wxTheApp->CallAfter(
-        [weakThis, dbShared, seriesId, info, plUuid, plTitle]() {
-          auto *s = weakThis.get();
-          if (!s || s->IsBeingDeleted())
-            return;
-          Playlist *cur = s->GetCurrentPlaylist();
-          if (!cur || cur->getUniqueId() != plUuid)
-            return;
-          if (s->m_infoSeriesId != seriesId)
-            return;
-          if (!s->m_infoPanel)
-            return;
+    wxTheApp->CallAfter([weakThis, seriesId, ok, plUuid]() {
+      auto *s = weakThis.get();
+      if (!s || s->IsBeingDeleted())
+        return;
 
-          const auto series = dbShared->GetSeries(seriesId);
-          int rSeason = 1, rEpisode = 1;
-          const auto pos =
-              dbShared->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
-          VodInfoSeries::ResumeInfo resume;
-          resume.hasResume = pos.hasPosition() && !pos.finished;
-          resume.season = rSeason;
-          resume.episode = rEpisode;
+      // Снимаем busy ДО guard-проверок: иначе смена ПЛ между стартом
+      // и завершением fetch'а оставит слот занятым навсегда.
+      s->m_activeInfoFetchId = 0;
 
-          s->m_infoPanel->SetSeries(series, info,
-                                    std::string(plTitle.utf8_str().data()),
-                                    resume);
-        });
+      Playlist *cur = s->GetCurrentPlaylist();
+      if (!cur || cur->getUniqueId() != plUuid)
+        return;
+      if (s->m_infoSeriesId != seriesId)
+        return;
+
+      if (ok) {
+        s->ShowSeriesInfoFromDb(seriesId); // затирает «Loading…»
+      } else if (s->m_infoPanel) {
+        s->m_infoPanel->ShowStatusMessage(
+            _U("Failed to load info. Click (or press Space) on the "
+               "selected item again to retry."));
+      }
+
+      // Флаш отложенного pending: клик во время fetch'а по ДРУГОМУ сериалу.
+      // Совпадение с только что завершённым id не стартуем — результат
+      // уже на экране.
+      if (s->m_pendingInfoSeriesId != 0 &&
+          s->m_pendingInfoSeriesId != seriesId &&
+          s->m_pendingInfoSeriesId == s->m_infoSeriesId) {
+        const int64_t pending = s->m_pendingInfoSeriesId;
+        s->m_pendingInfoSeriesId = 0;
+        s->m_activeInfoFetchId = pending;
+        s->StartSeriesInfoFetch(pending);
+      }
+    });
   }).detach();
 }
 

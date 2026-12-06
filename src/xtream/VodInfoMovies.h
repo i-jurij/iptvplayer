@@ -24,6 +24,10 @@ public:
               const xtream::XtreamDatabase::PlaybackPosition &playbackPos = {});
   void Clear();
 
+  // Status overlay ("Loading…", error) rendered in the plot block.
+  // Cleared by the next SetVod()/Clear().
+  void ShowStatusMessage(const wxString &msg);
+
   using PlayCallback = std::function<void(int64_t streamId,
                                           bool fromBeginning)>;
   void SetPlayCallback(PlayCallback cb) { m_onPlay = std::move(cb); }

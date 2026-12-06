@@ -520,6 +520,13 @@ private:
   int m_currentVodCategoryId = 0;
   int64_t m_lastVodStreamId = 0;
   int64_t m_currentVodStreamId = 0;
+  // --- Movies: debounced VOD info fetch ---
+  // Клик по uncached-постеру не стартует fetch немедленно: id кладётся в
+  // pending, через 200 мс тик решает — актуален ли элемент и свободен ли
+  // слот. Серия быстрых кликов даёт ровно один fetch (последний элемент).
+  wxTimer m_moviesInfoDebounce;     // one-shot debounce timer
+  int64_t m_pendingVodStreamId = 0; // id, ожидающий старта (0 = нет)
+  int64_t m_activeVodFetchId = 0;   // id fetch'а в полёте (0 = слот свободен)
   bool m_vodLoading = false;
   std::string m_currentMoviesSeriesPlaylistId;
 
@@ -547,6 +554,14 @@ private:
   void OnMoviesCategoryChanged(wxCommandEvent &event);
   void OnMoviesSearchChanged(wxCommandEvent &event);
   void OnMoviesSearchDebounce(wxTimerEvent &event);
+  // Movies info: debounce tick + фактический запуск fetch'а
+  // (тело бывшего detached-потока из OnMovieSelected).
+  void OnMoviesInfoDebounceTick(wxTimerEvent &event);
+  void StartVodInfoFetch(int64_t streamId);
+  // Рендер карточки из БД: общий путь cache-hit ветки OnMovieSelected,
+  // тика дебаунса и success-завершения фетча. Возвращает true, если
+  // infoJson в БД непуст (cache-hit).
+  bool ShowVodInfoFromDb(int64_t streamId);
   void ApplyMoviesSearch(const std::string &queryLower);
   void ApplyMoviesSort();
   void OnMoviesSortChanged(wxCommandEvent &event);

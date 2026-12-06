@@ -153,6 +153,10 @@ void MainFrame::EnsureMoviesPanel() {
   Bind(wxEVT_TIMER, &MainFrame::OnMoviesSearchDebounce, this,
        m_moviesSearchDebounce.GetId());
 
+  m_moviesInfoDebounce.SetOwner(this);
+  Bind(wxEVT_TIMER, &MainFrame::OnMoviesInfoDebounceTick, this,
+       m_moviesInfoDebounce.GetId());
+
   m_moviesSortChoice = new wxChoice(m_moviesPage, wxID_ANY);
   m_moviesSortChoice->Append(_U("Default"));
   m_moviesSortChoice->Append(_U("Name A-Z"));
@@ -432,6 +436,75 @@ void MainFrame::OnMovieSelected(const std::string &mediaKey, size_t /*index*/) {
 
   m_currentVodStreamId = streamId;
 
+  // Cache hit — рендер из БД. false также при недоступной БД: дебаунс-тик
+  // перепроверит guards и снимет pending.
+  if (ShowVodInfoFromDb(streamId))
+    return;
+
+  // Info not cached: arm the debounce instead of fetching immediately.
+  // Repeated clicks just overwrite pending and restart the timer —
+  // one fetch for a whole burst of clicks.
+  m_pendingVodStreamId = streamId;
+  m_moviesInfoDebounce.StartOnce(200);
+}
+
+bool MainFrame::ShowVodInfoFromDb(int64_t streamId) {
+  if (streamId <= 0)
+    return false;
+
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  if (!pl || !pl->isXtream() || !m_moviesInfo)
+    return false;
+
+  auto *mgr = getPlaylistManager();
+  if (!mgr)
+    return false;
+
+  auto db = mgr->GetXtreamDbShared(*pl);
+  if (!db)
+    return false;
+
+  const auto vod = db->GetVod(streamId);
+  const std::string infoJson = db->GetVodInfo(streamId);
+  const auto playback =
+      db->GetPlaybackPosition("vod:" + std::to_string(streamId));
+
+  m_moviesInfo->SetVod(vod, infoJson, pl->getTitle(), playback);
+  return !infoJson.empty();
+}
+
+void MainFrame::OnMoviesInfoDebounceTick(wxTimerEvent &) {
+  m_moviesInfoDebounce.Stop();
+
+  // Элемент больше не текущий (переход, смена ПЛ, Reset) — pending неактуален.
+  if (m_pendingVodStreamId == 0 ||
+      m_pendingVodStreamId != m_currentVodStreamId) {
+    m_pendingVodStreamId = 0;
+    return;
+  }
+  const int64_t streamId = m_pendingVodStreamId;
+
+  // Перепроверка кеша: infoJson мог заполниться, пока шёл таймер.
+  if (ShowVodInfoFromDb(streamId)) {
+    m_pendingVodStreamId = 0;
+    return;
+  }
+
+  // Слот занят: pending остаётся, стартует по завершении текущего fetch'а
+  // (флаш — в completion).
+  if (m_activeVodFetchId != 0)
+    return;
+
+  m_moviesInfo->ShowStatusMessage(_U("Loading…"));
+  m_pendingVodStreamId = 0;
+  m_activeVodFetchId = streamId;
+  StartVodInfoFetch(streamId);
+}
+
+void MainFrame::StartVodInfoFetch(int64_t streamId) {
+  if (streamId <= 0)
+    return;
+
   Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
   if (!pl || !pl->isXtream())
     return;
@@ -441,53 +514,53 @@ void MainFrame::OnMovieSelected(const std::string &mediaKey, size_t /*index*/) {
     return;
 
   auto db = mgr->GetXtreamDbShared(*pl);
-  if (!db)
-    return;
-
-  const auto vod = db->GetVod(streamId);
-  const std::string infoJson = db->GetVodInfo(streamId);
-  const auto playback =
-      db->GetPlaybackPosition("vod:" + std::to_string(streamId));
-
-  if (!infoJson.empty()) {
-    m_moviesInfo->SetVod(vod, infoJson, pl->getTitle(), playback);
-    return;
-  }
-
-  m_moviesInfo->SetVod(vod, "", pl->getTitle(), playback);
-
   auto *client = mgr->GetXtreamClient();
-  if (!client)
+  if (!db || !client)
     return;
 
   const std::string plUuid = pl->getUniqueId();
-  const std::string plTitle = pl->getTitle();
   const Playlist plCopy = *pl;
-
   wxWeakRef<MainFrame> weakThis(this);
-  std::thread([weakThis, db, client, plCopy, streamId, plUuid, plTitle]() {
-    std::atomic<bool> cancel{false};
-    std::string info;
-    const bool ok = client->FetchVodInfo(plCopy, streamId, *db, info, cancel);
-    if (!ok || info.empty())
-      return;
 
-    wxTheApp->CallAfter([weakThis, db, streamId, info, plUuid, plTitle]() {
+  std::thread([weakThis, db, client, plCopy, streamId, plUuid]() {
+    std::atomic<bool> cancel{false};
+    std::string info; // out-параметр; UI читает infoJson из БД
+    const bool ok = client->FetchVodInfo(plCopy, streamId, *db, info, cancel);
+
+    wxTheApp->CallAfter([weakThis, streamId, ok, plUuid]() {
       auto *self = weakThis.get();
       if (!self || self->IsBeingDeleted())
         return;
+
+      // Снимаем busy ДО guard-проверок: иначе смена ПЛ между стартом
+      // и завершением fetch'а оставит слот занятым навсегда.
+      self->m_activeVodFetchId = 0;
+
       Playlist *cur = self->GetPlaylistByIndex(self->m_loadedPlaylistIndex);
       if (!cur || cur->getUniqueId() != plUuid)
         return;
       if (self->m_currentVodStreamId != streamId)
         return;
-      if (!self->m_moviesInfo)
-        return;
 
-      const auto vod2 = db->GetVod(streamId);
-      const auto playback2 =
-          db->GetPlaybackPosition("vod:" + std::to_string(streamId));
-      self->m_moviesInfo->SetVod(vod2, info, plTitle, playback2);
+      if (ok) {
+        self->ShowVodInfoFromDb(streamId); // затирает «Loading…»
+      } else if (self->m_moviesInfo) {
+        self->m_moviesInfo->ShowStatusMessage(
+            _U("Failed to load info. Click (or press Space) on the "
+               "selected item again to retry."));
+      }
+
+      // Флаш отложенного pending: клик во время fetch'а по ДРУГОМУ
+      // элементу. Совпадение с только что завершённым streamId не
+      // стартуем — результат уже на экране.
+      if (self->m_pendingVodStreamId != 0 &&
+          self->m_pendingVodStreamId != streamId &&
+          self->m_pendingVodStreamId == self->m_currentVodStreamId) {
+        const int64_t pending = self->m_pendingVodStreamId;
+        self->m_pendingVodStreamId = 0;
+        self->m_activeVodFetchId = pending;
+        self->StartVodInfoFetch(pending);
+      }
     });
   }).detach();
 }
@@ -671,6 +744,11 @@ void MainFrame::ResetMoviesState() {
   m_lastVodStreamId = 0;
   m_currentVodStreamId = 0;
   m_vodLoading = false;
+
+  // Debounced info fetch: остановить таймер и очистить pending/slot.
+  m_moviesInfoDebounce.Stop();
+  m_pendingVodStreamId = 0;
+  m_activeVodFetchId = 0;
 
   if (m_moviesHeader)
     m_moviesHeader->SetLabel(_U("Movies"));

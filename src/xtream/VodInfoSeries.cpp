@@ -18,17 +18,8 @@
 #include <algorithm>
 #include <cmath>
 
-namespace {
-
-bool PostersAllowedByOwner(const wxWindow *w) {
-  wxWindow *tlw = wxGetTopLevelParent(const_cast<wxWindow *>(w));
-  const MainFrame *mf = dynamic_cast<const MainFrame *>(tlw);
-  return mf ? mf->AreLogosEnabled() : true;
-}
-
-wxString Str(const std::string &s) { return wxString::FromUTF8(s); }
-
-} // namespace
+using xtream::PostersAllowedByOwner;
+using xtream::Str;
 
 VodInfoSeries::VodInfoSeries(wxWindow *parent) : wxPanel(parent) {
   BuildUi();
@@ -162,6 +153,11 @@ void VodInfoSeries::Clear() {
   Layout();
   m_scroll->Layout();
   m_scroll->FitInside();
+}
+
+void VodInfoSeries::ShowStatusMessage(const wxString &msg) {
+  xtream::ShowStatusInPlot(m_plotHeader, m_plotText, m_scroll, msg);
+  Layout();
 }
 
 void VodInfoSeries::SetSeries(

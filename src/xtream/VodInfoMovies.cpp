@@ -22,16 +22,10 @@
 #include <algorithm>
 #include <cmath>
 
+using xtream::PostersAllowedByOwner;
+using xtream::Str;
+
 namespace {
-
-// True if posters are allowed by current MainFrame settings.
-bool PostersAllowedByOwner(const wxWindow *w) {
-  wxWindow *tlw = wxGetTopLevelParent(const_cast<wxWindow *>(w));
-  const MainFrame *mf = dynamic_cast<const MainFrame *>(tlw);
-  return mf ? mf->AreLogosEnabled() : true;
-}
-
-wxString Str(const std::string &s) { return wxString::FromUTF8(s); }
 
 wxString FormatTimeShort(double seconds) {
   if (seconds < 0 || std::isnan(seconds) || std::isinf(seconds))
@@ -191,6 +185,11 @@ void VodInfoMovies::Clear() {
   Layout();
   m_scroll->Layout();
   m_scroll->FitInside();
+}
+
+void VodInfoMovies::ShowStatusMessage(const wxString &msg) {
+  xtream::ShowStatusInPlot(m_plotHeader, m_plotText, m_scroll, msg);
+  Layout();
 }
 
 void VodInfoMovies::SetVod(const xtream::XtreamDatabase::VodStream &vod,

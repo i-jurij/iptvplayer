@@ -1239,23 +1239,31 @@ XtreamApiClient::HttpResponse XtreamApiClient::HttpGet(const Playlist &pl,
 XtreamApiClient::HttpResponse
 XtreamApiClient::HttpGetWithCancel(const Playlist &pl, const std::string &url,
                                    int timeoutSec,
-                                   const std::atomic<bool> &cancelFlag) {
+                                   const std::atomic<bool> &cancelFlag,
+                                   int maxAttempts) {
   HttpResponse result;
 
-  constexpr int kMaxAttempts = 3;
-  constexpr int kBackoffMs[kMaxAttempts - 1] = {2000, 4000};
+  if (maxAttempts < 1)
+    maxAttempts = 1;
+  // Backoff только между попытками: 2s после 1-й, 4s после 2-й.
+  // При maxAttempts > 3 дополнительные попытки ждут последние 4s.
+  static const int kBackoffMs[] = {2000, 4000};
+  const int kBackoffCount =
+      static_cast<int>(sizeof(kBackoffMs) / sizeof(kBackoffMs[0]));
   const std::string ua = pl.getUserAgent();
 
-  for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+  for (int attempt = 0; attempt < maxAttempts; ++attempt) {
     if (cancelFlag.load()) {
       result.error = "Cancelled";
       return result;
     }
 
     if (attempt > 0) {
-      const int waitMs = kBackoffMs[attempt - 1] + JitterMs();
+      const int idx =
+          (attempt - 1) < kBackoffCount ? (attempt - 1) : kBackoffCount - 1;
+      const int waitMs = kBackoffMs[idx] + JitterMs();
       LOG_INFO("XtreamApiClient: retry %d/%d in %d ms for %s", attempt,
-               kMaxAttempts - 1, waitMs, SanitizeUrlForLog(url).c_str());
+               maxAttempts - 1, waitMs, SanitizeUrlForLog(url).c_str());
       std::this_thread::sleep_for(std::chrono::milliseconds(waitMs));
       if (cancelFlag.load()) {
         result.error = "Cancelled";
@@ -1285,7 +1293,7 @@ XtreamApiClient::HttpGetWithCancel(const Playlist &pl, const std::string &url,
       shouldRetry = true;
     }
 
-    if (!shouldRetry || attempt == kMaxAttempts - 1) {
+    if (!shouldRetry || attempt == maxAttempts - 1) {
       result.ok = ar.ok && ar.httpCode >= 200 && ar.httpCode < 300;
       result.httpCode = ar.httpCode;
       result.body = std::move(ar.body);
@@ -2185,7 +2193,7 @@ bool XtreamApiClient::FetchVodInfo(const Playlist &pl, int64_t streamId,
       "&action=get_vod_info&vod_id=" +
       wxString::Format("%lld", static_cast<long long>(streamId));
 
-  HttpResponse resp = HttpGetWithCancel(pl, U8(apiUrl), 30, cancelFlag);
+  HttpResponse resp = HttpGetWithCancel(pl, U8(apiUrl), 10, cancelFlag, 1);
   if (!resp.ok) {
     LOG_WARN("XtreamApiClient::FetchVodInfo: HTTP failed for %lld: %s",
              static_cast<long long>(streamId), resp.error.c_str());
@@ -2246,7 +2254,7 @@ bool XtreamApiClient::FetchSeriesInfo(const Playlist &pl, int64_t seriesId,
   if (progress)
     progress(-1, "Series info: downloading");
 
-  HttpResponse resp = HttpGetWithCancel(pl, U8(apiUrl), 60, cancelFlag);
+  HttpResponse resp = HttpGetWithCancel(pl, U8(apiUrl), 10, cancelFlag, 1);
   if (!resp.ok) {
     LOG_WARN("XtreamApiClient::FetchSeriesInfo: HTTP failed for %lld: %s",
              static_cast<long long>(seriesId), resp.error.c_str());

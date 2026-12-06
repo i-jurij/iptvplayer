@@ -31,6 +31,10 @@ public:
                  const ResumeInfo &resume);
   void Clear();
 
+  // Status overlay ("Loading…", error) rendered in the plot block.
+  // Cleared by the next SetSeries()/Clear().
+  void ShowStatusMessage(const wxString &msg);
+
   using PlayEpisodeCallback = std::function<void(
       int64_t seriesId, int season, int episodeNum, bool fromBeginning)>;
   void SetPlayEpisodeCallback(PlayEpisodeCallback cb) {
