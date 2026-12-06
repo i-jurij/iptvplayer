@@ -500,9 +500,7 @@
 
     <p>Seven tabs: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
         <strong>Movies</strong>, <strong>Series</strong>, <strong>Video</strong>, <strong>Program</strong>.
-        List/grid switch, TypeAheadSearch, EPG panel (right side, driven by selection).
-        <strong>Menu</strong> (top right): Video, Audio, Record, Subtitles, Settings, About, Quit.
-        Fullscreen: double-click video, <code>F</code>, <code>ESC</code> to exit. Controls auto-hide after 3 s.</p>
+        <strong>Menu</strong> (top right): Video, Audio, Record, Subtitles, Settings, About, Quit.</p>
 
     <h3>Playlists</h3>
 
@@ -512,7 +510,8 @@
 
     <h3>Channels</h3>
 
-    <p>The <strong>Channels</strong> tab shows the channels of the currently opened playlist.</p>
+    <p>The <strong>Channels</strong> tab shows the channels of the currently opened playlist.
+        List/grid switch, TypeAheadSearch, EPG panel (right side, driven by selection).</p>
 
     <ul>
         <li><strong>List or grid</strong> — switch between the two views with the toolbar buttons. Grid view shows
@@ -549,7 +548,7 @@
     <h3>EPG</h3>
 
     <p>XMLTV sources are configured on the <strong>Program</strong> tab. The app downloads, parses, and caches them in SQLite.
-        Matching to playlist channels is automatic (<code>tvg-id</code>, then normalized name with Jaro-Winkler).
+        Matching to playlist channels is automatic.
         Manual mapping is available via the EPG panel (Channels/Favorites).
         Auto-update and cache expiry are configurable.
         The EPG panel on Channels/Favorites shows the schedule for the selected channel; day navigation and program details are available.</p>
@@ -572,6 +571,7 @@
 
     <ul>
         <li>Playback with fullscreen, volume, mute, audio/subtitle tracks, speed control.</li>
+        <li>Fullscreen: double-click video, <code>F</code>, <code>ESC</code> to exit. Controls auto-hide after 3 s.</li>
         <li><strong>Recording</strong> via mpv <code>stream-record</code>. Directory: <strong>Menu → Record → Set Record Directory…</strong>.
             <strong>Warning:</strong> libmpv recording may start/end at unexpected positions — not always at the current point.</li>
     </ul>
@@ -831,9 +831,7 @@
 
     <p>7 вкладок: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
         <strong>Movies</strong>, <strong>Series</strong>, <strong>Video</strong>, <strong>Program</strong>.
-        Список/сетка, TypeAheadSearch, панель EPG (справа, по выделению).
-        <strong>Menu</strong> (справа вверху): Video, Audio, Record, Subtitles, Settings, About, Quit.
-        Полный экран: двойной клик видео, <code>F</code>, <code>ESC</code>. Элементы скрываются через 3 с.</p>
+        <strong>Menu</strong> (справа вверху): Video, Audio, Record, Subtitles, Settings, About, Quit.</p>
 
     <h3>Плейлисты</h3>
 
@@ -843,7 +841,8 @@
 
     <h3>Каналы</h3>
 
-    <p>Вкладка <strong>Channels</strong> показывает каналы текущего плейлиста.</p>
+    <p>Вкладка <strong>Channels</strong> показывает каналы текущего плейлиста.
+        Список/сетка, TypeAheadSearch, панель EPG (справа, по выделению).</p>
 
     <ul>
         <li><strong>Список или сетка</strong> — переключение кнопками тулбара. Сетка показывает карточки каналов с
@@ -879,7 +878,7 @@
     <h3>EPG</h3>
 
     <p>XMLTV-источники настраиваются на вкладке <strong>Program</strong>. Приложение скачивает, парсит и кэширует их в SQLite.
-        Сопоставление с каналами — автоматически (<code>tvg-id</code>, затем нормализованное имя с Jaro-Winkler).
+        Сопоставление с каналами — автоматически.
         Ручное сопоставление — через панель EPG (Channels/Favorites).
         Автообновление и время кэша настраиваются.
         Панель EPG показывает расписание выбранного канала; навигация по дням и детали программ доступны.</p>
@@ -902,6 +901,7 @@
 
     <ul>
         <li>Воспроизведение с полноэкранным режимом, громкостью, mute, аудио/субтитры, скоростью.</li>
+        <li>Полный экран: двойной клик видео, <code>F</code>, <code>ESC</code>. Элементы скрываются через 3 с.</li>
         <li><strong>Запись</strong> через mpv <code>stream-record</code>. Каталог: <strong>Menu → Record → Set Record Directory…</strong>.
             <strong>Внимание:</strong> запись через libmpv может начинаться/заканчиваться не там, где ожидается — не всегда с текущей позиции.</li>
     </ul>
