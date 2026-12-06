@@ -135,7 +135,122 @@
             border-radius: 4px;
             margin: .5em 0;
         }
-    
+
+        /* Screenshot gallery */
+        .screenshot {
+            display: inline-block;
+            margin: 0.25em 0.5em 0.25em 0;
+            vertical-align: top;
+        }
+
+        .screenshot img {
+            width: 360px;
+            max-width: 100%;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+
+        .screenshot img:hover {
+            opacity: 0.8;
+        }
+
+        /* Lightbox overlay */
+        .lightbox {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1000;
+        }
+
+        .lightbox:target {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .lightbox .lb-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            z-index: 1001;
+            position: relative;
+        }
+
+        /* Backdrop — кликабельный фон, закрывает оверлей */
+        .lightbox .backdrop {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.88);
+            z-index: 0;
+        }
+
+        .lightbox img {
+            max-width: 90vw;
+            max-height: 80vh;
+            object-fit: contain;
+            border: 2px solid var(--table-border);
+            border-radius: 6px;
+            position: relative;
+            z-index: 1001;
+        }
+
+        .lightbox .caption {
+            color: #ccc;
+            margin-top: 0.8em;
+            font-size: 0.95em;
+            position: relative;
+            z-index: 1001;
+        }
+
+        .lightbox .close {
+            position: absolute;
+            top: 1em;
+            right: 1.5em;
+            color: #fff;
+            font-size: 2.5em;
+            font-weight: bold;
+            text-decoration: none;
+            line-height: 1;
+            z-index: 1001;
+        }
+
+        .lightbox .close:hover {
+            text-decoration: none;
+            opacity: 0.7;
+        }
+
+        .lightbox .nav {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #fff;
+            font-size: 3em;
+            text-decoration: none;
+            padding: 0 0.6em;
+            line-height: 1;
+            z-index: 1001;
+            opacity: 0.6;
+        }
+
+        .lightbox .nav:hover {
+            text-decoration: none;
+            opacity: 1;
+        }
+
+        .lightbox .prev {
+            left: 0.5em;
+        }
+
+        .lightbox .next {
+            right: 0.5em;
+        }
+
         .langnav {
             text-align: right;
             margin-bottom: 1.5em;
@@ -155,27 +270,99 @@
 
     <h2>Screenshots</h2>
 
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png" width="720"
+    <p class="screenshot"><a href="#lightbox-playlists"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png"
                 alt="Playlists"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png" width="720"
+    <p class="screenshot"><a href="#lightbox-channels"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png"
                 alt="Channels"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png" width="720"
+    <p class="screenshot"><a href="#lightbox-favorites"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png"
                 alt="Favorites"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png" width="720"
+    <p class="screenshot"><a href="#lightbox-movies"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png"
                 alt="Movies"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png" width="720"
+    <p class="screenshot"><a href="#lightbox-series"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png"
                 alt="Series"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png" width="720"
+    <p class="screenshot"><a href="#lightbox-video"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png"
                 alt="Video player"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png" width="720"
+    <p class="screenshot"><a href="#lightbox-program"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png"
                 alt="EPG Program"></a></p>
+
+    <!-- Lightbox overlays -->
+    <div class="lightbox" id="lightbox-playlists">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-program" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-channels" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png" alt="Playlists">
+        <p class="caption">Playlists</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-channels">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-playlists" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-favorites" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png" alt="Channels">
+        <p class="caption">Channels</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-favorites">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-channels" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-movies" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png" alt="Favorites">
+        <p class="caption">Favorites</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-movies">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-favorites" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-series" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png" alt="Movies">
+        <p class="caption">Movies</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-series">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-movies" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-video" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png" alt="Series">
+        <p class="caption">Series</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-video">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-series" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-program" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png" alt="Video player">
+        <p class="caption">Video player</p>
+      </div>
+    </div>
+    <div class="lightbox" id="lightbox-program">
+      <a href="#" class="backdrop"></a>
+      <a href="#" class="close">&times;</a>
+      <a href="#lightbox-video" class="nav prev">&lsaquo;</a>
+      <a href="#lightbox-playlists" class="nav next">&rsaquo;</a>
+      <div class="lb-content">
+        <img src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png" alt="EPG Program">
+        <p class="caption">EPG Program</p>
+      </div>
+    </div>
 
     <h2>Features</h2>
 
@@ -688,26 +875,26 @@
 
     <h2>Скриншоты</h2>
 
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png" width="720"
+    <p class="screenshot"><a href="#lightbox-playlists"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/playlists.png"
                 alt="Playlists"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png" width="720"
+    <p class="screenshot"><a href="#lightbox-channels"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/channels.png"
                 alt="Channels"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png" width="720"
+    <p class="screenshot"><a href="#lightbox-favorites"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/favorites.png"
                 alt="Favorites"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png" width="720"
+    <p class="screenshot"><a href="#lightbox-movies"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/movies.png"
                 alt="Movies"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png" width="720"
+    <p class="screenshot"><a href="#lightbox-series"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/series.png"
                 alt="Series"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png" width="720"
+    <p class="screenshot"><a href="#lightbox-video"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/video.png"
                 alt="Video player"></a></p>
-    <p><a href="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png"><img
-                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png" width="720"
+    <p class="screenshot"><a href="#lightbox-program"><img
+                src="https://raw.githubusercontent.com/i-jurij/iptvplayer/main/docs/screenshots/program.png"
                 alt="EPG Program"></a></p>
 
     <h2>Возможности</h2>
