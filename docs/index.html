@@ -496,19 +496,19 @@
 
     <h2>Usage</h2>
 
+    <h3>Interface</h3>
+
+    <p>Seven tabs: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
+        <strong>Movies</strong>, <strong>Series</strong>, <strong>Video</strong>, <strong>Program</strong>.
+        List/grid switch, TypeAheadSearch, EPG panel (right side, driven by selection).
+        <strong>Menu</strong> (top right): Video, Audio, Record, Subtitles, Settings, About, Quit.
+        Fullscreen: double-click video, <code>F</code>, <code>ESC</code> to exit. Controls auto-hide after 3 s.</p>
+
     <h3>Playlists</h3>
 
-    <p>The <strong>Playlists</strong> tab is where you manage your playlist collection. Each playlist has a title,
-        source (local file or URL), and update settings. You can:</p>
-
-    <ul>
-        <li>add (from file, URL, IPTV-Org, Xtream), edit, update, and remove playlists;</li>
-        <li>manually update one playlist or all playlists at once (updates run in the background — the UI stays responsive);
-        </li>
-        <li><strong>"Auto-update all on startup"</strong> checkbox — when on, all playlists are refreshed at startup
-            (per-playlist flag is ignored); when off, only playlists whose own auto-update flag is on are refreshed;</li>
-        <li>export a playlist to a local <code>.m3u</code> file.</li>
-    </ul>
+    <p>Manage your playlist collection: add (from file, URL, IPTV-Org, Xtream), edit, update, remove.
+        Export to <code>.m3u</code>. Background updates keep the UI responsive.
+        <strong>Auto-update all on startup</strong> overrides per-playlist flags when enabled.</p>
 
     <h3>Channels</h3>
 
@@ -530,161 +530,79 @@
     <h3>Favorites</h3>
 
     <p>The <strong>Favorites</strong> tab mirrors the Channels tab but only shows channels you have marked as favorite.
-        Same list/grid views, same filters, same EPG panel. Favorites are stored separately and persist across playlist
-        updates.</p>
+        Same list/grid views, same filters, same EPG panel. Context menu: "Play", "Copy URL", "Copy Name",
+        "Remove from favorites". Favorites are stored separately and persist across playlist updates.</p>
+
+    <h3>Movies</h3>
+
+    <p>Xtream VOD catalog: poster grid with search, sort, category filter, favorites and watchlist modes.
+        Single click / <code>Space</code> — shows info panel (plot, cast, director, rating, year, genre, trailer).
+        Double click / <code>Enter</code> — plays from resume position or from beginning.</p>
+
+    <h3>Series</h3>
+
+    <p>Xtream series catalog: poster grid with search, sort, category filter, favorites and watchlist modes.
+        Drill-down navigation: series → seasons → episodes list.
+        Single click / <code>Space</code> — shows info panel with episode play/resume and trailer.
+        Double click / <code>Enter</code> — plays resume episode or from beginning.</p>
 
     <h3>EPG</h3>
 
-    <p><strong>What it is.</strong> EPG (Electronic Program Guide) is a TV schedule that shows what is airing on each
-        channel now, as well as what aired before and what will air later.</p>
-
-    <p><strong>How it works in the app:</strong></p>
-
-    <ol>
-        <li><strong>Sources</strong> — you add one or more XMLTV URLs (<code>guide.xml</code> style). The app downloads
-            them, parses them, and stores the data in a local SQLite cache.</li>
-        <li><strong>Matching</strong> — matching to your playlist channels happens automatically. First by the
-            <code>tvg-id</code> field from the M3U; if that's missing, by normalized channel name with regional suffixes
-            (HD, FHD, (US), (UK), etc.) stripped. The algorithm uses Jaro-Winkler, token comparison, and substring
-            matching.</li>
-        <li><strong>Manual mapping</strong> — if automatic matching fails or is wrong, you can link a channel to an EPG
-            channel by hand (see <em>Manual EPG mapping</em> below).</li>
-        <li><strong>Ignoring</strong> — you can mark an automatic mapping as <em>Ignored</em> so it is not used, without
-            deleting it. Restore it later if needed.</li>
-        <li><strong>Display</strong> — the current program shows in the <strong>Program</strong> column of the list and
-            in the tooltip on cards. For a detailed view, use the EPG panel on the Channels/Favorites tabs, or the
-            <strong>Program</strong> tab to manage sources.</li>
-        <li><strong>Caching</strong> — data is saved to disk so the app does not re-download EPG on the next launch.
-            Programs older than the configured number of days are cleaned out automatically.</li>
-        <li><strong>Auto-update</strong> — if enabled, EPG is refreshed in the background at a configurable interval.
-            When refreshing, the app checks whether the playlist has changed (by hash); if not, mapping is not
-            recomputed.</li>
-    </ol>
-
-    <p><strong>Setting up EPG:</strong></p>
-
-    <ol>
-        <li>Switch to the <strong>Program</strong> tab.</li>
-        <li>In <strong>EPG Sources</strong>, press <strong>Add</strong> and enter the source URL and an optional name.
-        </li>
-        <li>Configure:
-            <ul>
-                <li><strong>Auto-update</strong> — enable to refresh automatically.</li>
-                <li><strong>Update interval (hours)</strong> — default 24.</li>
-                <li><strong>Days to keep in cache</strong> — default 3.</li>
-            </ul>
-        </li>
-        <li>Press <strong>Refresh Now</strong> to load EPG immediately.</li>
-    </ol>
-
-    <p><strong>Recommended sources.</strong> The file <code>epg_sources.json</code> in the resources directory
-        (<code>/usr/share/iptvplayer/</code>) contains links to the most well-known sources. Links change and
-        go stale, so verify their availability online before relying on them. You can use multiple sources at once —
-        data is merged on load.</p>
-
-    <p><strong>EPG panel (Channels / Favorites tabs).</strong></p>
-
-    <ul>
-        <li>Selecting a channel shows its schedule for the current day on the right.</li>
-        <li>Day navigation: <code>&lt;</code> (previous day), <code>&gt;</code> (next day), <code>Today</code> (back to
-            today).</li>
-        <li>Clicking a program opens a dialog with a detailed description (title, time, description, category).</li>
-        <li><strong>Refresh</strong> button — force reloads EPG from all sources and re-matches channels.</li>
-    </ul>
-
-    <p><strong>Program tab.</strong></p>
-
-    <ul>
-        <li>A separate tab for administering EPG:
-            <ul>
-                <li>add / remove sources (URL and name);</li>
-                <li>enable / disable auto-update per source;</li>
-                <li>trigger a manual refresh of all sources (<strong>Refresh Now</strong>);</li>
-                <li>set global parameters: update interval, days to keep in cache.</li>
-            </ul>
-        </li>
-        <li>This tab does not show channel schedules.</li>
-    </ul>
+    <p>XMLTV sources are configured on the <strong>Program</strong> tab. The app downloads, parses, and caches them in SQLite.
+        Matching to playlist channels is automatic (<code>tvg-id</code>, then normalized name with Jaro-Winkler).
+        Manual mapping is available via the EPG panel (Channels/Favorites).
+        Auto-update and cache expiry are configurable.
+        The EPG panel on Channels/Favorites shows the schedule for the selected channel; day navigation and program details are available.</p>
 
     <h3>Manual EPG mapping</h3>
 
-    <p>The <strong>Manual Mapping</strong> dialog lets you link a channel from the current playlist to a channel from
-        the EPG.</p>
-
-    <p><strong>How to open it:</strong></p>
-
-    <ul>
-        <li>From the <strong>Manual Mapping</strong> button on the EPG panel (right side of Channels/Favorites);</li>
-        <li>There is no "Manual Mapping" entry in the channel context menu — use the button above.</li>
-    </ul>
-
-    <p><strong>Dialog features:</strong></p>
-
-    <ul>
-        <li>Left: playlist channels with search and sorting by name or <code>tvg-id</code>.</li>
-        <li>Right: EPG channels (from the DB) with search and sorting.</li>
-        <li><strong>Add mapping →</strong> — creates a manual mapping for the selected pair.</li>
-        <li>Below: a table of all existing mappings for the current playlist (status: Auto, Manual, Ignored).</li>
-        <li><strong>Remove mapping</strong>, <strong>Ignore</strong>, <strong>Unignore</strong> — manage the selected
-            mapping.</li>
-        <li>A manual mapping takes priority over the automatic one for that key.</li>
-    </ul>
-
-    <p><strong>Note:</strong> manual mappings are stored in the database and persist across sessions. When a channel is
-        removed from a playlist, its mapping is removed automatically (both by <code>tvg-id</code> and by normalized
-        name).</p>
-
-    <h3>Recording</h3>
-
-    <ul>
-        <li>Records via mpv's <code>stream-record</code>. Directory: <strong>Menu → Record → Set Record Directory…</strong>.
-            Defaults to <code>~/Videos/iptvplayer</code> (respects <code>XDG_VIDEOS_DIR</code>).</li>
-        <li>Filename: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;channel&gt;.ts</code> or <code>.mkv</code>.</li>
-        <li><strong>Warning:</strong> libmpv recording may start/end at unexpected positions — not always at the
-            currently playing point. Stopping playback stops recording automatically.</li>
-    </ul>
-
-    <h3>IPTV-Org</h3>
-
-    <ul>
-        <li>Button <strong>"Add from IPTV-Org…"</strong> on the <strong>Playlists</strong> tab.</li>
-        <li>Filter by country, language, or category, with dynamic data loading from the official IPTV-Org repository.
-        </li>
-        <li>The playlist is downloaded and added to your collection automatically.</li>
-    </ul>
+    <p>Open via the <strong>Manual Mapping</strong> button on the EPG panel. Left: playlist channels, right: EPG channels.
+        Create, remove, ignore/unignore mappings. Manual mappings persist in the database and override automatic ones.
+        Mappings are removed automatically when a channel is deleted.</p>
 
     <h3>Xtream Codes</h3>
     
     <ul>
-        <li>Button <strong>"Add Xtream…"</strong> on the <strong>Playlists</strong> tab.</li>
-        <li>Enter server URL, username, password, optional EPG URL and title, and an auto-update flag.</li>
-        <li>If the server field contains a path (e.g. <code>…/get.php?…</code> or
-            <code>…/playlist.m3u</code>), it is used as-is. If it contains only the host, the app runs
-            a background credentials probe to discover the correct <code>get.php</code> URL, then adds
-            the playlist.
-        </li>
+        <li>Button <strong>"Add Xtream…"</strong> on the <strong>Playlists</strong> tab.
+            Enter server URL, username, password, optional EPG URL and title, auto-update flag.
+            If the field contains only a host, the app probes for the correct <code>get.php</code> URL.</li>
     </ul>
 
-    <h3>Export</h3>
+    <h3>Video</h3>
 
     <ul>
-        <li>In the playlist edit dialog, press <strong>Export</strong>.</li>
-        <li>Choose a path and file name — an M3U file with the channels of the selected playlist is created.</li>
+        <li>Playback with fullscreen, volume, mute, audio/subtitle tracks, speed control.</li>
+        <li><strong>Recording</strong> via mpv <code>stream-record</code>. Directory: <strong>Menu → Record → Set Record Directory…</strong>.
+            <strong>Warning:</strong> libmpv recording may start/end at unexpected positions — not always at the current point.</li>
     </ul>
 
-    <h3>Interface</h3>
+    <h3>Keyboard shortcuts</h3>
 
-    <ul>
-        <li>Five tabs: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
-            <strong>Video</strong>, <strong>Program</strong>.</li>
-        <li>List/grid switch, TypeAheadSearch, EPG panel (right side, driven by selection).</li>
-        <li>Context menu (right click): "Play", "Copy URL", "Copy Name", "Remove from playlist/favorites".
-            No "Program Guide" — EPG panel handles it.</li>
-        <li><strong>Menu</strong> (top right): Video, Audio, Record, Subtitles, Settings, About, Quit.</li>
-        <li>Fullscreen: double-click video, <code>F</code>, <code>ESC</code> to exit. Controls auto-hide after 3 s.</li>
-    </ul>
+    <p>Video panel only:</p>
 
-<h3>Settings</h3>
+    <table>
+        <tr><th>Key</th><th>Action</th></tr>
+        <tr><td><code>Space</code></td><td>Play / Pause</td></tr>
+        <tr><td><code>Left</code> / <code>Right</code></td><td>Seek −5s / +5s</td></tr>
+        <tr><td><code>Shift+Left/Right</code></td><td>Seek −30s / +30s</td></tr>
+        <tr><td><code>Ctrl+Left/Right</code></td><td>Seek −1s / +1s</td></tr>
+        <tr><td><code>Home</code> / <code>End</code></td><td>Go to start / end</td></tr>
+        <tr><td><code>Up</code> / <code>Down</code></td><td>Volume +5 / −5</td></tr>
+        <tr><td><code>Ctrl+Up/Down</code></td><td>Volume +1 / −1</td></tr>
+        <tr><td><code>m</code> / <code>M</code></td><td>Toggle mute</td></tr>
+        <tr><td><code>[</code> / <code>]</code></td><td>Speed −0.1 / +0.1</td></tr>
+        <tr><td><code>{</code> / <code>}</code></td><td>Speed −0.5 / +0.5</td></tr>
+        <tr><td><code>Backspace</code></td><td>Reset speed</td></tr>
+        <tr><td><code>+</code> / <code>_</code></td><td>Next / previous audio track</td></tr>
+        <tr><td><code>v</code> / <code>V</code></td><td>Toggle subtitles</td></tr>
+        <tr><td><code>j</code> / <code>J</code></td><td>Next subtitle track</td></tr>
+        <tr><td><code>h</code> / <code>H</code></td><td>Previous subtitle track</td></tr>
+        <tr><td><code>f</code> / <code>F</code></td><td>Toggle fullscreen</td></tr>
+        <tr><td><code>ESC</code></td><td>Exit fullscreen</td></tr>
+        <tr><td><code>q</code> / <code>Q</code></td><td>Stop playback</td></tr>
+    </table>
+
+    <h3>Settings</h3>
 
 <p>The <strong>Settings</strong> dialog manages channel logos only: toggle, clear cache (disk/RAM), reload missing logos,
     restore defaults. EPG sources are on the <strong>Program</strong> tab; recording dir under <strong>Menu → Record</strong>;
@@ -704,87 +622,6 @@
     <li><strong>Subtitles</strong> — Track, Delay, Scale, Position, Reset.</li>
     <li><strong>Settings</strong>, <strong>About</strong>, <strong>Quit</strong>.</li>
 </ul>
-    
-    <h2>Keyboard shortcuts</h2>
-
-    <table>
-        <tr>
-            <th>Key</th>
-            <th>Action</th>
-        </tr>
-        <tr>
-            <td><code>Space</code></td>
-            <td>Play / Pause</td>
-        </tr>
-        <tr>
-            <td><code>Left</code> / <code>Right</code></td>
-            <td>Seek −5s / +5s</td>
-        </tr>
-        <tr>
-            <td><code>Shift+Left/Right</code></td>
-            <td>Seek −30s / +30s</td>
-        </tr>
-        <tr>
-            <td><code>Ctrl+Left/Right</code></td>
-            <td>Seek −1s / +1s</td>
-        </tr>
-        <tr>
-            <td><code>Home</code> / <code>End</code></td>
-            <td>Go to start / end</td>
-        </tr>
-        <tr>
-            <td><code>Up</code> / <code>Down</code></td>
-            <td>Volume +5 / −5</td>
-        </tr>
-        <tr>
-            <td><code>Ctrl+Up/Down</code></td>
-            <td>Volume +1 / −1</td>
-        </tr>
-        <tr>
-            <td><code>m</code> / <code>M</code></td>
-            <td>Toggle mute</td>
-        </tr>
-        <tr>
-            <td><code>[</code> / <code>]</code></td>
-            <td>Speed −0.1 / +0.1</td>
-        </tr>
-        <tr>
-            <td><code>{</code> / <code>}</code></td>
-            <td>Speed −0.5 / +0.5</td>
-        </tr>
-        <tr>
-            <td><code>Backspace</code></td>
-            <td>Reset speed</td>
-        </tr>
-        <tr>
-            <td><code>+</code> / <code>_</code></td>
-            <td>Next / previous audio track</td>
-        </tr>
-        <tr>
-            <td><code>v</code> / <code>V</code></td>
-            <td>Toggle subtitles</td>
-        </tr>
-        <tr>
-            <td><code>j</code> / <code>J</code></td>
-            <td>Next subtitle track</td>
-        </tr>
-        <tr>
-            <td><code>h</code> / <code>H</code></td>
-            <td>Previous subtitle track</td>
-        </tr>
-        <tr>
-            <td><code>f</code> / <code>F</code></td>
-            <td>Toggle fullscreen (on the Video tab)</td>
-        </tr>
-        <tr>
-            <td><code>ESC</code></td>
-            <td>Exit fullscreen</td>
-        </tr>
-        <tr>
-            <td><code>q</code> / <code>Q</code></td>
-            <td>Stop playback</td>
-        </tr>
-    </table>
 
     <h2>Data locations</h2>
 
@@ -990,19 +827,19 @@
 
     <h2>Использование</h2>
 
+    <h3>Интерфейс</h3>
+
+    <p>7 вкладок: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
+        <strong>Movies</strong>, <strong>Series</strong>, <strong>Video</strong>, <strong>Program</strong>.
+        Список/сетка, TypeAheadSearch, панель EPG (справа, по выделению).
+        <strong>Menu</strong> (справа вверху): Video, Audio, Record, Subtitles, Settings, About, Quit.
+        Полный экран: двойной клик видео, <code>F</code>, <code>ESC</code>. Элементы скрываются через 3 с.</p>
+
     <h3>Плейлисты</h3>
 
-    <p>Вкладка <strong>Playlists</strong> — управление коллекцией плейлистов. У каждого плейлиста есть название,
-        источник (локальный файл или URL) и настройки обновления. Можно:</p>
-
-    <ul>
-        <li>добавлять (из файла, URL, IPTV-Org, Xtream), редактировать, обновлять и удалять плейлисты;</li>
-        <li>обновлять вручную один плейлист или все сразу (обновления идут в фоне — UI остаётся отзывчивым);</li>
-        <li>чекбокс <strong>"Auto-update all on startup"</strong> — если включён, при старте обновляются
-            все плейлисты (per-playlist флаг игнорируется); если выключен — только плейлисты с
-            per-playlist флагом;</li>
-        <li>экспортировать плейлист в локальный <code>.m3u</code>.</li>
-    </ul>
+    <p>Управление коллекцией: добавление (из файла, URL, IPTV-Org, Xtream), редактирование, обновление, удаление.
+        Экспорт в <code>.m3u</code>. Фоновые обновления не блокируют UI.
+        <strong>Auto-update all on startup</strong> переопределяет per-playlist флаги при включении.</p>
 
     <h3>Каналы</h3>
 
@@ -1023,155 +860,77 @@
     <h3>Избранное</h3>
 
     <p>Вкладка <strong>Favorites</strong> повторяет Channels, но показывает только отмеченные каналы. Те же виды
-        (список/сетка), те же фильтры, та же панель EPG. Избранное хранится отдельно и не теряется при обновлении
-        плейлистов.</p>
+        (список/сетка), те же фильтры, та же панель EPG. Контекстное меню: "Play", "Copy URL", "Copy Name",
+        "Remove from favorites". Избранное хранится отдельно и не теряется при обновлении плейлистов.</p>
+
+    <h3>Movies</h3>
+
+    <p>Каталог VOD с Xtream: сетка постеров с поиском, сортировкой, фильтром по категориям, режимами избранного
+        и watchlist. Одиночный клик / <code>Space</code> — показывает инфо-панель (описание, актёры, режиссёр,
+        рейтинг, год, жанр, трейлер). Двойной клик / <code>Enter</code> — воспроизведение с места остановки или с начала.</p>
+
+    <h3>Series</h3>
+
+    <p>Каталог сериалов с Xtream: сетка постеров с поиском, сортировкой, фильтрами по категориям, режимами
+        избранного и watchlist. Навигация: сериал → сезоны → список эпизодов.
+        Одиночный клик / <code>Space</code> — показывает панель инфо с воспроизведением/продолжением эпизода и трейлером.
+        Двойной клик / <code>Enter</code> — воспроизведение эпизода с места остановки или с начала.</p>
 
     <h3>EPG</h3>
 
-    <p><strong>Что это.</strong> EPG (Electronic Program Guide) — расписание телепрограмм, показывает что идёт сейчас,
-        что шло раньше и что будет позже.</p>
-
-    <p><strong>Как это работает в приложении:</strong></p>
-
-    <ol>
-        <li><strong>Источники</strong> — вы добавляете один или несколько XMLTV-URL (в стиле <code>guide.xml</code>).
-            Приложение скачивает их, парсит и сохраняет в локальный кэш SQLite.</li>
-        <li><strong>Сопоставление</strong> — с каналами плейлиста автоматически. Сначала по полю <code>tvg-id</code> из
-            M3U; если его нет — по нормализованному имени с удалением региональных суффиксов (HD, FHD, (US), (UK) и
-            т.д.). Алгоритм использует Jaro-Winkler, токен-сравнение и субстроки.</li>
-        <li><strong>Ручное сопоставление</strong> — если автоматика не сработала или дала неверный результат, можно
-            связать канал с EPG вручную (см. <em>Ручное сопоставление EPG</em> ниже).</li>
-        <li><strong>Игнорирование</strong> — можно пометить автоматический маппинг как <em>Ignored</em>, не удаляя его.
-            Вернуть позже.</li>
-        <li><strong>Отображение</strong> — текущая программа видна в колонке <strong>Program</strong> списка и во
-            всплывающей подсказке карточек. Для подробностей — панель EPG на Channels/Favorites или вкладка
-            <strong>Program</strong> для управления источниками.</li>
-        <li><strong>Кэширование</strong> — данные сохраняются на диск, при следующем запуске заново не скачиваются.
-            Программы старше указанного числа дней автоматически удаляются.</li>
-        <li><strong>Автообновление</strong> — если включено, EPG обновляется в фоне через настраиваемый интервал. При
-            обновлении проверяется, изменился ли плейлист (по хэшу); если нет — маппинг не пересчитывается.</li>
-    </ol>
-
-    <p><strong>Настройка EPG:</strong></p>
-
-    <ol>
-        <li>Откройте вкладку <strong>Program</strong>.</li>
-        <li>В разделе <strong>EPG Sources</strong> нажмите <strong>Add</strong> и введите URL источника и опциональное
-            имя.</li>
-        <li>Настройте:
-            <ul>
-                <li><strong>Auto-update</strong> — включить автообновление.</li>
-                <li><strong>Update interval (hours)</strong> — по умолчанию 24.</li>
-                <li><strong>Days to keep in cache</strong> — по умолчанию 3.</li>
-            </ul>
-        </li>
-        <li>Нажмите <strong>Refresh Now</strong>, чтобы загрузить EPG немедленно.</li>
-    </ol>
-
-    <p><strong>Рекомендуемые источники.</strong> Файл <code>epg_sources.json</code> в каталоге ресурсов
-        (<code>/usr/share/iptvplayer/</code>) содержит ссылки на самые известные источники. Ссылки меняются и
-        устаревают — проверяйте их актуальность в сети. Можно использовать несколько источников одновременно: данные
-        объединяются при загрузке.</p>
-
-    <p><strong>Панель EPG (вкладки Channels / Favorites).</strong></p>
-
-    <ul>
-        <li>Выбор канала показывает справа его расписание на текущий день.</li>
-        <li>Навигация по дням: <code>&lt;</code> (предыдущий), <code>&gt;</code> (следующий), <code>Today</code>
-            (вернуться к сегодня).</li>
-        <li>Клик по программе открывает диалог с подробным описанием (название, время, описание, категория).</li>
-        <li>Кнопка <strong>Refresh</strong> — принудительно перезагружает EPG из всех источников и пересопоставляет
-            каналы.</li>
-    </ul>
-
-    <p><strong>Вкладка Program.</strong></p>
-
-    <ul>
-        <li>Отдельная вкладка для администрирования EPG:
-            <ul>
-                <li>добавление / удаление источников (URL и имя);</li>
-                <li>включение / отключение автообновления для каждого источника;</li>
-                <li>ручное обновление всех источников (<strong>Refresh Now</strong>);</li>
-                <li>глобальные параметры: интервал обновления, число дней хранения кэша.</li>
-            </ul>
-        </li>
-        <li>Расписание каналов на этой вкладке не показывается.</li>
-    </ul>
+    <p>XMLTV-источники настраиваются на вкладке <strong>Program</strong>. Приложение скачивает, парсит и кэширует их в SQLite.
+        Сопоставление с каналами — автоматически (<code>tvg-id</code>, затем нормализованное имя с Jaro-Winkler).
+        Ручное сопоставление — через панель EPG (Channels/Favorites).
+        Автообновление и время кэша настраиваются.
+        Панель EPG показывает расписание выбранного канала; навигация по дням и детали программ доступны.</p>
 
     <h3>Ручное сопоставление EPG</h3>
 
-    <p>Диалог <strong>Manual Mapping</strong> позволяет связать канал из текущего плейлиста с каналом из EPG вручную.
-    </p>
-
-    <p><strong>Как открыть:</strong></p>
-
-    <ul>
-        <li>Кнопкой <strong>Manual Mapping</strong> на панели EPG (справа на вкладках Channels/Favorites);</li>
-        <li>Пункта "Manual Mapping" в контекстном меню канала нет — используйте кнопку.</li>
-    </ul>
-
-    <p><strong>Возможности диалога:</strong></p>
-
-    <ul>
-        <li>Слева: каналы плейлиста с поиском и сортировкой по имени или <code>tvg-id</code>.</li>
-        <li>Справа: EPG-каналы (из БД) с поиском и сортировкой.</li>
-        <li><strong>Add mapping →</strong> — создать ручной маппинг для выбранной пары.</li>
-        <li>Ниже: таблица всех существующих маппингов текущего плейлиста (статус: Auto, Manual, Ignored).</li>
-        <li><strong>Remove mapping</strong>, <strong>Ignore</strong>, <strong>Unignore</strong> — управление выбранным
-            маппингом.</li>
-        <li>Ручной маппинг имеет приоритет над автоматическим для данного ключа.</li>
-    </ul>
-
-    <p><strong>Примечание:</strong> ручные маппинги хранятся в БД и сохраняются между сессиями. При удалении канала из
-        плейлиста его маппинг удаляется автоматически (как по <code>tvg-id</code>, так и по нормализованному имени).</p>
-
-    <h3>Запись</h3>
-
-    <ul>
-        <li>Запись через mpv <code>stream-record</code>. Каталог: <strong>Menu → Record → Set Record Directory…</strong>.
-            По умолчанию <code>~/Videos/iptvplayer</code> (учитывает <code>XDG_VIDEOS_DIR</code>).</li>
-        <li>Имя файла: <code>record_&lt;YYYYMMDD_HHMMSS&gt;_&lt;канал&gt;.ts</code> или <code>.mkv</code>.</li>
-        <li><strong>Внимание:</strong> запись через libmpv может начинаться/заканчиваться не там, где ожидается —
-            не всегда с текущей позиции воспроизведения. Остановка воспроизведения останавливает запись.</li>
-    </ul>
-
-    <h3>IPTV-Org</h3>
-
-    <ul>
-        <li>Кнопка <strong>"Add from IPTV-Org…"</strong> на вкладке <strong>Playlists</strong>.</li>
-        <li>Фильтр по стране, языку или категории с динамической загрузкой данных из официального репозитория IPTV-Org.
-        </li>
-        <li>Плейлист скачивается и добавляется в коллекцию автоматически.</li>
-    </ul>
+    <p>Открывается кнопкой <strong>Manual Mapping</strong> на панели EPG. Слева: каналы плейлиста, справа: EPG-каналы.
+        Создание, удаление, игнорирование/восстановление маппингов. Ручные маппинги сохраняются в БД и переопределяют автоматические.
+        Удаляются автоматически при удалении канала.</p>
 
     <h3>Xtream Codes</h3>
     
     <ul>
-        <li>Кнопка <strong>"Add Xtream…"</strong> на вкладке <strong>Playlists</strong>.</li>
-        <li>Введите URL сервера, логин, пароль, опциональные EPG URL и название, флаг автообновления.</li>
-        <li>Если в поле сервера указан путь (<code>…/get.php?…</code> или <code>…/playlist.m3u</code>),
-            он используется как есть. Если только хост — приложение в фоне проверяет учётные данные
-            и определяет корректный <code>get.php</code>, после чего добавляет плейлист.</li>
+        <li>Кнопка <strong>"Add Xtream…"</strong> на вкладке <strong>Playlists</strong>.
+            Введите URL сервера, логин, пароль, опциональные EPG URL и название, флаг автообновления.
+            Если в поле сервера только хост — приложение в фоне определяет корректный <code>get.php</code>.</li>
     </ul>
 
-    <h3>Экспорт</h3>
+    <h3>Video</h3>
 
     <ul>
-        <li>В диалоге редактирования плейлиста нажмите <strong>Export</strong>.</li>
-        <li>Выберите путь и имя файла — будет создан M3U-файл с каналами выбранного плейлиста.</li>
+        <li>Воспроизведение с полноэкранным режимом, громкостью, mute, аудио/субтитры, скоростью.</li>
+        <li><strong>Запись</strong> через mpv <code>stream-record</code>. Каталог: <strong>Menu → Record → Set Record Directory…</strong>.
+            <strong>Внимание:</strong> запись через libmpv может начинаться/заканчиваться не там, где ожидается — не всегда с текущей позиции.</li>
     </ul>
 
-    <h3>Интерфейс</h3>
+    <h3>Горячие клавиши</h3>
 
-    <ul>
-        <li>5 вкладок: <strong>Playlists</strong>, <strong>Channels</strong>, <strong>Favorites</strong>,
-            <strong>Video</strong>, <strong>Program</strong>.</li>
-        <li>Список/сетка, TypeAheadSearch, панель EPG (справа, по выделению).</li>
-        <li>Контекстное меню (ПКМ): "Play", "Copy URL", "Copy Name", "Remove from playlist/favorites".
-            "Program Guide" нет — есть панель EPG.</li>
-        <li><strong>Menu</strong> (справа вверху): Video, Audio, Record, Subtitles, Settings, About, Quit.</li>
-        <li>Полный экран: двойной клик видео, <code>F</code>, <code>ESC</code>. Элементы скрываются через 3 с.</li>
-    </ul>
+    <p>Только видеопанель:</p>
+
+    <table>
+        <tr><th>Клавиша</th><th>Действие</th></tr>
+        <tr><td><code>Space</code></td><td>Play / Pause</td></tr>
+        <tr><td><code>Left</code> / <code>Right</code></td><td>Перемотка −5с / +5с</td></tr>
+        <tr><td><code>Shift+Left/Right</code></td><td>Перемотка −30с / +30с</td></tr>
+        <tr><td><code>Ctrl+Left/Right</code></td><td>Перемотка −1с / +1с</td></tr>
+        <tr><td><code>Home</code> / <code>End</code></td><td>В начало / в конец</td></tr>
+        <tr><td><code>Up</code> / <code>Down</code></td><td>Громкость +5 / −5</td></tr>
+        <tr><td><code>Ctrl+Up/Down</code></td><td>Громкость +1 / −1</td></tr>
+        <tr><td><code>m</code> / <code>M</code></td><td>Вкл/выкл mute</td></tr>
+        <tr><td><code>[</code> / <code>]</code></td><td>Скорость −0.1 / +0.1</td></tr>
+        <tr><td><code>{</code> / <code>}</code></td><td>Скорость −0.5 / +0.5</td></tr>
+        <tr><td><code>Backspace</code></td><td>Сброс скорости</td></tr>
+        <tr><td><code>+</code> / <code>_</code></td><td>Следующая / предыдущая аудиодорожка</td></tr>
+        <tr><td><code>v</code> / <code>V</code></td><td>Вкл/выкл субтитры</td></tr>
+        <tr><td><code>j</code> / <code>J</code></td><td>Следующая дорожка субтитров</td></tr>
+        <tr><td><code>h</code> / <code>H</code></td><td>Предыдущая дорожка субтитров</td></tr>
+        <tr><td><code>f</code> / <code>F</code></td><td>Полноэкранный режим</td></tr>
+        <tr><td><code>ESC</code></td><td>Выход из полноэкранного режима</td></tr>
+        <tr><td><code>q</code> / <code>Q</code></td><td>Остановить воспроизведение</td></tr>
+    </table>
 
     <h3>Настройки</h3>
     
@@ -1193,87 +952,6 @@
         <li><strong>Subtitles</strong> — Track, Delay, Scale, Position, Reset.</li>
         <li><strong>Settings</strong>, <strong>About</strong>, <strong>Quit</strong>.</li>
     </ul>
-
-    <h2>Горячие клавиши</h2>
-
-    <table>
-        <tr>
-            <th>Клавиша</th>
-            <th>Действие</th>
-        </tr>
-        <tr>
-            <td><code>Space</code></td>
-            <td>Play / Pause</td>
-        </tr>
-        <tr>
-            <td><code>Left</code> / <code>Right</code></td>
-            <td>Перемотка −5с / +5с</td>
-        </tr>
-        <tr>
-            <td><code>Shift+Left/Right</code></td>
-            <td>Перемотка −30с / +30с</td>
-        </tr>
-        <tr>
-            <td><code>Ctrl+Left/Right</code></td>
-            <td>Перемотка −1с / +1с</td>
-        </tr>
-        <tr>
-            <td><code>Home</code> / <code>End</code></td>
-            <td>В начало / в конец</td>
-        </tr>
-        <tr>
-            <td><code>Up</code> / <code>Down</code></td>
-            <td>Громкость +5 / −5</td>
-        </tr>
-        <tr>
-            <td><code>Ctrl+Up/Down</code></td>
-            <td>Громкость +1 / −1</td>
-        </tr>
-        <tr>
-            <td><code>m</code> / <code>M</code></td>
-            <td>Вкл/выкл mute</td>
-        </tr>
-        <tr>
-            <td><code>[</code> / <code>]</code></td>
-            <td>Скорость −0.1 / +0.1</td>
-        </tr>
-        <tr>
-            <td><code>{</code> / <code>}</code></td>
-            <td>Скорость −0.5 / +0.5</td>
-        </tr>
-        <tr>
-            <td><code>Backspace</code></td>
-            <td>Сброс скорости</td>
-        </tr>
-        <tr>
-            <td><code>+</code> / <code>_</code></td>
-            <td>Следующая / предыдущая аудиодорожка</td>
-        </tr>
-        <tr>
-            <td><code>v</code> / <code>V</code></td>
-            <td>Вкл/выкл субтитры</td>
-        </tr>
-        <tr>
-            <td><code>j</code> / <code>J</code></td>
-            <td>Следующая дорожка субтитров</td>
-        </tr>
-        <tr>
-            <td><code>h</code> / <code>H</code></td>
-            <td>Предыдущая дорожка субтитров</td>
-        </tr>
-        <tr>
-            <td><code>f</code> / <code>F</code></td>
-            <td>Полноэкранный режим (на вкладке Video)</td>
-        </tr>
-        <tr>
-            <td><code>ESC</code></td>
-            <td>Выход из полноэкранного режима</td>
-        </tr>
-        <tr>
-            <td><code>q</code> / <code>Q</code></td>
-            <td>Остановить воспроизведение</td>
-        </tr>
-    </table>
 
     <h2>Расположение данных</h2>
 
