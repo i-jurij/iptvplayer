@@ -149,6 +149,7 @@ void CardsBase::SetChannelsBase(const std::vector<Channel> &channels) {
       return;
 
     self->UpdateLayout();
+    self->Scroll(-1, 0);
     self->InitLRULimits();
     self->Refresh();
 
