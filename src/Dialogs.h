@@ -117,7 +117,8 @@ private:
     wxTextCtrl* m_titleCtrl;
     wxTextCtrl* m_sourceCtrl;
     wxTextCtrl* m_userAgentCtrl;
-    wxCheckBox* m_autoUpdateCheck;
+    wxCheckBox* m_autoUpdateCheck = nullptr;
+    wxStaticText* m_autoUpdateInfo = nullptr;
     wxTextCtrl* m_userCtrl = nullptr;
     wxTextCtrl* m_passCtrl = nullptr;
 

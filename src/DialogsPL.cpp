@@ -265,9 +265,18 @@ void EditPlaylistDialog::initializeControls() {
   m_titleCtrl = new wxTextCtrl(this, wxID_ANY, m_title);
   m_sourceCtrl = new wxTextCtrl(this, wxID_ANY, m_source);
   m_userAgentCtrl = new wxTextCtrl(this, wxID_ANY, m_userAgent);
-  m_autoUpdateCheck =
-      new wxCheckBox(this, wxID_ANY, _U("Auto-update on startup"));
-  m_autoUpdateCheck->SetValue(m_autoUpdate);
+
+  if (m_kind == PlaylistKind::Xtream) {
+    // Xtream: catalog auto-update is controlled globally (Settings → Xtream).
+    m_autoUpdateInfo = new wxStaticText(
+        this, wxID_ANY,
+        _U("Catalog auto-update: Settings → Xtream → Auto-update catalog"));
+    m_autoUpdateInfo->SetForegroundColour(*wxLIGHT_GREY);
+  } else {
+    m_autoUpdateCheck =
+        new wxCheckBox(this, wxID_ANY, _U("Auto-update on startup"));
+    m_autoUpdateCheck->SetValue(m_autoUpdate);
+  }
 
   if (m_kind == PlaylistKind::Xtream) {
     m_userCtrl = new wxTextCtrl(this, wxID_ANY, m_username);
@@ -296,9 +305,13 @@ void EditPlaylistDialog::setupLayout() {
   }
 
   mainSizer->Add(createInputField(_U("User Agent:"), m_userAgentCtrl), 0,
-                 wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
-  mainSizer->Add(m_autoUpdateCheck, 0, wxLEFT | wxRIGHT | wxBOTTOM,
-                 FromDIP(10));
+                  wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+  if (m_autoUpdateCheck)
+    mainSizer->Add(m_autoUpdateCheck, 0, wxLEFT | wxRIGHT | wxBOTTOM,
+                   FromDIP(10));
+  else if (m_autoUpdateInfo)
+    mainSizer->Add(m_autoUpdateInfo, 0, wxLEFT | wxRIGHT | wxBOTTOM,
+                   FromDIP(10));
   mainSizer->Add(createButtonSection(), 0, wxEXPAND | wxALL, FromDIP(10));
 
   SetSizer(mainSizer);
@@ -338,7 +351,9 @@ void EditPlaylistDialog::onOK(wxCommandEvent& event) {
     m_title = m_titleCtrl->GetValue().Trim();
     m_source = m_sourceCtrl->GetValue().Trim();
     m_userAgent = m_userAgentCtrl->GetValue().Trim();
-    m_autoUpdate = m_autoUpdateCheck->GetValue();
+    if (m_autoUpdateCheck)
+        m_autoUpdate = m_autoUpdateCheck->GetValue();
+    // For Xtream: m_autoUpdate is not used (catalog autoupdate is global).
 
     if (m_title.IsEmpty()) {
         showError(this, _U("Please enter a title"));

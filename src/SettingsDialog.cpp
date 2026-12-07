@@ -188,7 +188,7 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
         _U("Periodically refresh Live / VOD / Series catalogs in background."));
     if (m_config) {
       m_xtreamCatalogAutoupdateCheck->SetValue(
-          m_config->getSetting("xtream_catalog_autoupdate", "false") == "true");
+          m_config->getSetting("xtream_catalog_autoupdate", "true") == "true");
     }
     xtreamSizer->Add(m_xtreamCatalogAutoupdateCheck, 0,
                      wxLEFT | wxRIGHT | wxTOP, INNER_PAD);

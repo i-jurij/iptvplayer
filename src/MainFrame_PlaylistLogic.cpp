@@ -72,8 +72,15 @@ void MainFrame::RefreshPlaylistView() {
       }
     }
 
-    wxString autoUpd =
-        pl->getAutoUpdate() ? wxString::FromUTF8(UiGlyph::kOn) : wxString();
+    wxString autoUpd;
+    if (pl->isXtream()) {
+        // Xtream: global catalog auto-update setting.
+        auto *cfg = getConfigManager();
+        if (cfg && cfg->getSetting("xtream_catalog_autoupdate", "true") == "true")
+            autoUpd = wxString::FromUTF8(UiGlyph::kOn);
+    } else {
+        autoUpd = pl->getAutoUpdate() ? wxString::FromUTF8(UiGlyph::kOn) : wxString();
+    }
     wxString lastUpd = formatTimestamp(pl->getLastUpdate());
 
     long itemIndex =
@@ -148,10 +155,16 @@ void MainFrame::addPlaylistToView(size_t index, const Playlist *playlist) {
 
   m_playlistList->SetItem(item, 4, status);
   m_playlistList->SetItem(item, 5, expires);
-  m_playlistList->SetItem(
-      item, 6,
-      playlist->getAutoUpdate() ? wxString::FromUTF8(UiGlyph::kOn)
-                                : wxString());
+  // Per-playlist autoUpdate for M3U; global catalog autoupdate for Xtream.
+  wxString autoUpd;
+  if (playlist->isXtream()) {
+    auto *cfg = getConfigManager();
+    if (cfg && cfg->getSetting("xtream_catalog_autoupdate", "true") == "true")
+      autoUpd = wxString::FromUTF8(UiGlyph::kOn);
+  } else {
+    autoUpd = playlist->getAutoUpdate() ? wxString::FromUTF8(UiGlyph::kOn) : wxString();
+  }
+  m_playlistList->SetItem(item, 6, autoUpd);
   m_playlistList->SetItem(item, 7, formatTimestamp(playlist->getLastUpdate()));
   m_playlistList->SetItemData(item, static_cast<wxUIntPtr>(index));
 }

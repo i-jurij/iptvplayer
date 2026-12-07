@@ -2268,8 +2268,7 @@ void PlaylistManager::CancelCatalogRefresh(const std::string &uuid) {
 void PlaylistManager::CheckCatalogDueForAll() {
   if (!m_configManager)
     return;
-  if (m_configManager->getSetting("xtream_catalog_autoupdate", "false") !=
-      "true")
+  if (m_configManager->getSetting("xtream_catalog_autoupdate", "") == "false")
     return;
 
   // Snapshot: список Xtream-плейлистов (uuid, title).
@@ -2374,7 +2373,7 @@ void PlaylistManager::StopCatalogAutoUpdate() {
 void PlaylistManager::RestartCatalogAutoUpdate() {
   StopCatalogAutoUpdate();
   if (m_configManager && m_configManager->getSetting(
-                             "xtream_catalog_autoupdate", "false") == "true") {
+                              "xtream_catalog_autoupdate", "true") == "true") {
     StartCatalogAutoUpdate();
   }
 }
