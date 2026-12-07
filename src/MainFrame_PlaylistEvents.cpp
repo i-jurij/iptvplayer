@@ -108,6 +108,14 @@ void MainFrame::OpenPlaylistInternal(int playlistIndex) {
     }
   }
 
+  // Имя предыдущего плейлиста — для очистки его RAM-логотипов. Захватываем
+  // ДО перезаписи: CallAfter ниже исполняется уже после перезаписи, и без
+  // захвата чистил бы логотипы НОВОГО плейлиста.
+  // Тип — std::string, как у m_loadedPlaylistName (LogoCache::ClearPlaylist
+  // принимает const std::string&).
+  const std::string prevPlaylistName =
+      (m_loadedPlaylistIndex >= 0) ? m_loadedPlaylistName : std::string();
+
   m_loadedPlaylistIndex = playlistIndex;
   m_loadedPlaylistName = pl->getTitle();
 
@@ -122,10 +130,10 @@ void MainFrame::OpenPlaylistInternal(int playlistIndex) {
     m_channelsInfoLabel->SetLabel(_U("Loading…"));
 
   // --- Загрузка нового плейлиста (асинхронно) ---
-  wxTheApp->CallAfter([this, pl]() {
-    // Очистка логотипов предыдущего плейлиста
-    if (!m_loadedPlaylistName.empty()) {
-      LogoCache::ClearPlaylist(m_loadedPlaylistName);
+  wxTheApp->CallAfter([this, pl, prevPlaylistName]() {
+    // Очистка логотипов предыдущего плейлиста (имя захвачено в 3a)
+    if (!prevPlaylistName.empty()) {
+      LogoCache::ClearPlaylist(prevPlaylistName);
     }
 
     const auto &channels = pl->getChannels();

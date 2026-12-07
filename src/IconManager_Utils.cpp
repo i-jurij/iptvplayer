@@ -305,19 +305,21 @@ void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
 //  DeletePlaylistIcons / CleanupUnusedIcons
 // ============================================================================
 ErrorCode IconManager::DeletePlaylistIcons(const std::string &playlist) {
-  // **Используем точно ту же форму построения пути, что и в вашем оригинале**
-  wxString base = wxString::FromUTF8(GetCacheDir()) + "/icons/" +
-                  wxString::FromUTF8(playlist);
-
-  // Безопасность: базовый icons каталог (без playlist)
-  wxString iconsBase = wxString::FromUTF8(GetCacheDir()) + "/icons";
-
   if (playlist.empty()) {
     LOG_WARN(
         "IconManager::DeletePlaylistIcons: empty playlist name, refusing to "
         "delete specific folder. Use DeleteAllIcons() to remove everything.");
     return ErrorCode::InvalidIndex;
   }
+
+  // Та же нормализация, что в GetIconPath/GetSvgPath: файлы пишутся в
+  // icons/<normalized>/original, поэтому и удалять нужно нормализованное
+  const std::string safePlaylist = NormalizeFileNameForDisk(playlist);
+
+  const wxString base = wxString::FromUTF8(GetCacheDir()) + "/icons/" +
+                        wxString::FromUTF8(safePlaylist);
+
+  const wxString iconsBase = wxString::FromUTF8(GetCacheDir()) + "/icons";
 
   if (!IsSafeSubpath(iconsBase, base)) {
     wxLogError("IconManager::DeletePlaylistIcons: unsafe path detected: %s",
@@ -381,8 +383,17 @@ ErrorCode IconManager::DeleteAllIcons() {
 
 void IconManager::CleanupUnusedIcons(const std::string &playlist,
                                      const std::vector<std::string> &valid) {
-  wxString base =
-      wxString::FromUTF8(GetCacheDir()) + "/icons/" + playlist + "/original/";
+  // Нормализация как в GetIconPath — иначе функция искала каталог
+  // по сырому имени и молча выходила при wxDirExists() == false.
+  const std::string safePlaylist =
+      NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
+
+  const wxString base = wxString::FromUTF8(GetCacheDir()) + "/icons/" +
+                        wxString::FromUTF8(safePlaylist) + "/original/";
+
+  const wxString iconsBase = wxString::FromUTF8(GetCacheDir()) + "/icons";
+  if (!IsSafeSubpath(iconsBase, base))
+    return;
 
   if (!wxDirExists(base))
     return;

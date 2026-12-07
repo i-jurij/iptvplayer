@@ -1095,11 +1095,16 @@ void MainFrame::RemoveChannelFromPlaylist(const Channel &ch) {
   std::string svgPath = IconManager::GetSvgPath(playlistName, chNameBg);
   std::string pngPath = iconPath.substr(0, iconPath.size() - 5) + ".png";
   std::string markerPath = iconPath.substr(0, iconPath.size() - 5) + ".marker";
+  std::string markerRetryPath =
+      iconPath.substr(0, iconPath.size() - 5) + ".marker.retry";
+  std::string marker5xxPath =
+      iconPath.substr(0, iconPath.size() - 5) + ".marker.5xx";
 
   CleanupFinishedTasks();
   m_backgroundTasks.push_back(std::async(
       std::launch::async, [mgr, playlistName, chNameBg, tvgId, iconPath,
-                           svgPath, pngPath, markerPath, playlist, ch]() {
+                           svgPath, pngPath, markerPath, markerRetryPath,
+                           marker5xxPath, playlist, ch]() {
         LOG_DEBUG("RemoveChannelFromPlaylist[bg]: start saving and cleanup");
 
         // Сохраняем плейлист
@@ -1126,6 +1131,8 @@ void MainFrame::RemoveChannelFromPlaylist(const Channel &ch) {
         removeFile(pngPath);
         removeFile(svgPath);
         removeFile(markerPath);
+        removeFile(markerRetryPath);
+        removeFile(marker5xxPath);
 
         // Удаляем мастер-логотип из кэша
         LOG_DEBUG(
