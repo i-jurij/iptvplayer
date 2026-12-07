@@ -11,6 +11,7 @@
 #include <wx/dir.h>     // wxDir, wxDIR_FILES
 #include <wx/ffile.h>   // wxFFile
 #include <wx/filename.h>
+#include <wx/filefn.h> // wxRemoveFile
 #include <wx/image.h> // wxImage
 #include <wx/log.h>
 #include <wx/mstream.h> // wxMemoryInputStream, wxMemoryOutputStream
@@ -19,6 +20,7 @@
 #include <algorithm> // std::max, std::min
 #include <atomic>
 #include <condition_variable>
+#include <ctime>
 #include <functional>
 #include <mutex>
 #include <queue>
@@ -186,7 +188,19 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
 
   EnqueueTask([=]() {
     // ---------------------------------------------------------
-    // 0) Маркер — логотипа нет
+    // 0a) Retry-маркеры с cooldown (сеть / 5xx)
+    // ---------------------------------------------------------
+    if (IsErrorMarkerActive(webpPath, IconErrorType::Retryable)) {
+      SafeCallReady(cb, wxNullBitmap);
+      return;
+    }
+    if (IsErrorMarkerActive(webpPath, IconErrorType::ServerError)) {
+      SafeCallReady(cb, wxNullBitmap);
+      return;
+    }
+
+    // ---------------------------------------------------------
+    // 0b) Permanent маркер — как раньше
     // ---------------------------------------------------------
     {
       wxFileName marker(wxString::FromUTF8(markerPath));
@@ -357,7 +371,7 @@ void IconManager::ProcessDownloadedIconAsync(
     };
 
     if (isHtml(data)) {
-      SaveNoLogoMarkerAsync(finalPathWebP, cb);
+      SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
       return;
     }
 
@@ -459,9 +473,187 @@ void IconManager::ProcessDownloadedIconAsync(
     // -------------------------
     // 5) Unknown format → fallback
     // -------------------------
-    SaveNoLogoMarkerAsync(finalPathWebP, cb);
+    SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
   });
 }
+// ============================================================================
+//  Утилиты для retry-маркеров
+// ============================================================================
+
+namespace {
+constexpr int RETRY_COOLDOWN_RETRYABLE = 30;  // секунды (фиксированный)
+constexpr int RETRY_COOLDOWN_SERVER    = 120; // секунды (фиксированный)
+constexpr int RETRY_MAX_COUNT          = 3;   // после 3 retry → permanent
+
+// Удаляет файл только если он существует. wxRemoveFile на несуществующем
+// файле даёт ENOENT и захламляет лог при каждой ошибке/успехе.
+void RemoveFileIfExists(const wxString &path) {
+  if (wxFileName::FileExists(path))
+    wxRemoveFile(path);
+}
+} // namespace
+
+int IconManager::ReadRetryCount(const std::string &pathMarker) {
+  wxFileName fn(wxString::FromUTF8(pathMarker));
+  if (!fn.FileExists())
+    return 0;
+
+  wxFFile f(fn.GetFullPath(), "r");
+  if (!f.IsOpened())
+    return 0;
+
+  wxString line;
+  f.ReadAll(&line);
+  f.Close();
+
+  // Формат: "timestamp:count"
+  auto colon = line.find(':');
+  if (colon == wxString::npos)
+    return 0;
+
+  long count = 0;
+  line.Mid(colon + 1).ToLong(&count);
+  return static_cast<int>(count);
+}
+
+void IconManager::WriteRetryCount(const std::string &pathMarker, int count) {
+  wxFileName fn(wxString::FromUTF8(pathMarker));
+  if (!wxFileName::DirExists(fn.GetPath())) {
+    wxFileName::Mkdir(fn.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+  }
+  wxFFile f(fn.GetFullPath(), "w");
+  if (!f.IsOpened())
+    return;
+
+  // Записываем текущий timestamp и счётчик
+  time_t now = time(nullptr);
+  f.Write(wxString::Format("%ld:%d", static_cast<long>(now), count));
+  f.Close();
+}
+
+bool IconManager::IsErrorMarkerActive(const std::string &pathWebP,
+                                      IconErrorType expectedType) {
+  std::string suffix;
+  int cooldown = 0;
+
+  switch (expectedType) {
+    case IconErrorType::Retryable:
+      suffix = ".marker.retry";
+      cooldown = RETRY_COOLDOWN_RETRYABLE;
+      break;
+    case IconErrorType::ServerError:
+      suffix = ".marker.5xx";
+      cooldown = RETRY_COOLDOWN_SERVER;
+      break;
+    case IconErrorType::Permanent:
+      // Permanent marker — всегда активен
+      return true;
+  }
+
+  std::string markerPath =
+      pathWebP.substr(0, pathWebP.size() - 5) + suffix; // убрать ".webp"
+
+  wxFileName fn(wxString::FromUTF8(markerPath));
+  if (!fn.FileExists())
+    return false;
+
+  // Одно чтение файла: парсим "timestamp:count" целиком.
+  // ВАЖНО: файл НЕ удаляем при истечении cooldown. Файл — единственный
+  // носитель счётчика; удаление привело бы к тому, что после истечения
+  // cooldown SaveErrorMarkerAsync прочитал бы count=0, и retry стал бы
+  // бесконечным. Чистит файл только успех или переход в permanent.
+  wxString line;
+  {
+    wxFFile f(fn.GetFullPath(), "r");
+    if (!f.IsOpened())
+      return false;
+    f.ReadAll(&line);
+  }
+
+  auto colon = line.find(':');
+  if (colon == wxString::npos)
+    return false; // битый файл → позволяем retry
+
+  long ts = 0;
+  if (!line.Mid(0, colon).ToLong(&ts))
+    return false;
+
+  time_t now = time(nullptr);
+  return (now - static_cast<time_t>(ts)) < cooldown;
+}
+
+void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
+                                       IconErrorType errorType,
+                                       IconCallback cb) {
+  if (shuttingDown.load()) {
+    SafeCallReady(cb, wxNullBitmap);
+    return;
+  }
+
+  EnqueueTask([pathWebP, errorType, cb]() {
+    wxString webp = wxString::FromUTF8(pathWebP.c_str());
+    wxString dir = webp.BeforeLast('/');
+    if (!wxFileName::DirExists(dir)) {
+      if (!wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+        if (!wxFileName::DirExists(dir)) {
+          LOG_ERROR("Не удалось создать каталог '%s'", dir);
+        }
+      }
+    }
+
+    std::string basePath =
+        pathWebP.substr(0, pathWebP.size() - 5); // remove ".webp"
+
+    switch (errorType) {
+      case IconErrorType::Permanent: {
+        // Permanent marker — без timestamp. Заодно чистим протухшие
+        // retry-маркеры, чтобы они не копились рядом с permanent.
+        {
+          wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
+        }
+        RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.retry"));
+        RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.5xx"));
+        break;
+      }
+
+      case IconErrorType::Retryable: {
+        std::string markerPath = basePath + ".marker.retry";
+        int count = ReadRetryCount(markerPath);
+        if (count >= RETRY_MAX_COUNT) {
+          // Max retry exceeded → permanent marker
+          {
+            wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
+          }
+          RemoveFileIfExists(wxString::FromUTF8(markerPath));
+        } else {
+          WriteRetryCount(markerPath, count + 1);
+        }
+        break;
+      }
+
+      case IconErrorType::ServerError: {
+        std::string markerPath = basePath + ".marker.5xx";
+        int count = ReadRetryCount(markerPath);
+        if (count >= RETRY_MAX_COUNT) {
+          {
+            wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
+          }
+          RemoveFileIfExists(wxString::FromUTF8(markerPath));
+        } else {
+          WriteRetryCount(markerPath, count + 1);
+        }
+        break;
+      }
+    }
+
+    LOG_DEBUG("IconManager::SaveErrorMarkerAsync: type=%d path=%s",
+              static_cast<int>(errorType),
+              SanitizeUrlForLog(pathWebP).c_str());
+
+    SafeCallReady(cb, wxNullBitmap);
+  });
+}
+
 // ============================================================================
 //  SaveNoLogoMarkerAsync — создаёт 1×1 прозрачный PNG и возвращает bitmap
 // ============================================================================
@@ -506,7 +698,7 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
       basePath.substr(0, basePath.size() - 5) + ".marker";
 
   EnqueueTask([playlist, channel, url, cb, basePath, markerPath]() {
-    // --- 1. Проверяем маркер ---
+    // --- 1. Проверяем permanent маркер ---
     {
       wxFileName marker(wxString::FromUTF8(markerPath));
       if (marker.FileExists()) {
@@ -515,10 +707,21 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
       }
     }
 
+    // --- 1a. Проверить retry-маркеры (cooldown) ---
+    if (IsErrorMarkerActive(basePath, IconErrorType::Retryable)) {
+      SafeCallReady(cb, wxNullBitmap);
+      return;
+    }
+    if (IsErrorMarkerActive(basePath, IconErrorType::ServerError)) {
+      SafeCallReady(cb, wxNullBitmap);
+      return;
+    }
+
     // --- 2. Скачиваем ---
     std::vector<unsigned char> buffer;
-    if (!DownloadIconToBuffer(url, buffer)) {
-      SaveNoLogoMarkerAsync(basePath, cb);
+    auto [ok, errorType] = DownloadIconToBuffer(url, buffer);
+    if (!ok) {
+      SaveErrorMarkerAsync(basePath, errorType, cb);
       return;
     }
 
@@ -532,13 +735,21 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
             return;
           }
 
+          // Успех → чистим retry-маркеры: счётчик должен начинаться
+          // с нуля при следующей сетевой ошибке. Арифметика: markerPath
+          // заканчивается на ".marker" (7 символов) — base = путь без него.
+          const std::string base =
+              markerPath.substr(0, markerPath.size() - 7);
+          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
+          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+
           SafeCallReady(cb, bmp);
         });
   });
 }
 
-bool IconManager::DownloadIconToBuffer(const std::string &url,
-                                       std::vector<unsigned char> &buffer) {
+std::pair<bool, IconErrorType> IconManager::DownloadIconToBuffer(
+    const std::string &url, std::vector<unsigned char> &buffer) {
   PROFILE_SCOPE("IconManager::DownloadIconToBuffer");
   // LOG_DEBUG("IconManager::DownloadIconToBuffer start url=%s", SanitizeUrlForLog(url).c_str());
 
@@ -578,7 +789,7 @@ bool IconManager::DownloadIconToBuffer(const std::string &url,
   CURL *curl = curl_easy_init();
   if (!curl) {
     LOG_ERROR("IconManager: curl_easy_init() failed.");
-    return false;
+    return {false, IconErrorType::Retryable};
   }
 
   ApplyCurlCaBundle(curl);
@@ -589,8 +800,10 @@ bool IconManager::DownloadIconToBuffer(const std::string &url,
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);     // connect: 3s
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 8L);            // total: 8s
+  curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1000L); // 1 KB/s minimum
+  curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 5L);     // 5s → прервать
   curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
   curl_easy_setopt(curl, CURLOPT_USERAGENT, "Mozilla/5.0 iptvplayer/1.0");
 
@@ -631,29 +844,32 @@ bool IconManager::DownloadIconToBuffer(const std::string &url,
   if (res != CURLE_OK) {
     if (res == CURLE_ABORTED_BY_CALLBACK && cancelDownloads.load()) {
       LOG_DEBUG("IconManager: download cancelled (shutdown)");
-      return false;
+      return {false, IconErrorType::Retryable};
     }
     LOG_ERROR("IconManager: curl error: %s", curl_easy_strerror(res));
-    return false;
+    return {false, IconErrorType::Retryable};
   }
 
   if (httpCode < 200 || httpCode >= 300) {
     LOG_WARN("IconManager: HTTP %ld for %s", httpCode, SanitizeUrlForLog(url).c_str());
-    return false;
+    if (httpCode >= 500) {
+      return {false, IconErrorType::ServerError};
+    }
+    return {false, IconErrorType::Permanent};
   }
 
   if (buffer.empty()) {
     LOG_WARN("IconManager: empty buffer for %s", SanitizeUrlForLog(url).c_str());
-    return false;
+    return {false, IconErrorType::Permanent};
   }
 
   if (contentType &&
       std::string(contentType).find("text/html") != std::string::npos) {
     LOG_WARN("IconManager: content-type HTML for %s", SanitizeUrlForLog(url).c_str());
-    return false;
+    return {false, IconErrorType::Permanent};
   }
 
-  return true;
+  return {true, IconErrorType::Permanent}; // success, type unused
 }
 
 // ============================================================================

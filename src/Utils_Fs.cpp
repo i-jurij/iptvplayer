@@ -132,11 +132,16 @@ bool RemoveMarkerFilesRecursive(const wxString &baseDir, size_t &removed,
     if (!p.has_extension())
       continue;
 
-    std::string ext = p.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-
-    if (ext != ".marker")
+    // Удаляем все типы маркеров: permanent, retry, server error.
+    // Проверяем суффикс ИМЕНИ файла (fs::path::extension() вернул бы только
+    // последний суффикс после точки: ".retry", а не ".marker.retry").
+    const std::string fname = p.filename().string();
+    auto hasSuffix = [](const std::string &s, const std::string &suf) {
+      return s.size() >= suf.size() &&
+             s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
+    };
+    if (!hasSuffix(fname, ".marker") && !hasSuffix(fname, ".marker.retry") &&
+        !hasSuffix(fname, ".marker.5xx"))
       continue;
 
     const auto u8 = p.u8string();

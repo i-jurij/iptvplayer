@@ -4,11 +4,20 @@
 #include "ErrorCode.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/bitmap.h>
 #include <wx/image.h>
+
+// Типы ошибок для маркеров
+enum class IconErrorType : uint8_t {
+  Permanent,  // 404, HTML, невалидный контент — навсегда
+  Retryable,  // сетевые ошибки (curl) — retry с cooldown 30 с
+  ServerError // HTTP 5xx — retry с cooldown 120 с
+};
 
 // ============================================================================
 //  IconManager — асинхронный загрузчик master-логотипов
@@ -85,8 +94,8 @@ private:
   // ------------------------------------------------------------------------
   //  ВНУТРЕННИЕ WORKER-ФУНКЦИИ (реализация в .cpp)
   // ------------------------------------------------------------------------
-  static bool DownloadIconToBuffer(const std::string &url,
-                                   std::vector<unsigned char> &buffer);
+  static std::pair<bool, IconErrorType> DownloadIconToBuffer(
+      const std::string &url, std::vector<unsigned char> &buffer);
 
   // Чтение master-файла с диска (SVG/PNG/WebP) → bitmap
   static void LoadMasterFromDiskAsync(const std::string &playlist,
@@ -117,6 +126,22 @@ private:
   // fallback (1×1 прозрачный PNG)
   static void SaveNoLogoMarkerAsync(const std::string &pathWebP,
                                     IconCallback cb);
+
+  // Создание маркера с типом ошибки и cooldown
+  static void SaveErrorMarkerAsync(const std::string &pathWebP,
+                                   IconErrorType errorType, IconCallback cb);
+
+  // Проверка: retry-маркер активен (cooldown не истёк)?
+  // ВАЖНО: файл НЕ удаляется при истечении cooldown — он хранит счётчик
+  // retry для SaveErrorMarkerAsync. Удаление чистит только успех/перманент.
+  static bool IsErrorMarkerActive(const std::string &pathWebP,
+                                  IconErrorType expectedType);
+
+  // Прочитать счётчик retry из файла (формат "timestamp:count")
+  static int ReadRetryCount(const std::string &pathMarker);
+
+  // Записать счётчик retry в файл (текущий timestamp + count)
+  static void WriteRetryCount(const std::string &pathMarker, int count);
 
   // ------------------------------------------------------------------------
   //  ВНУТРЕННЯЯ ИНФРАСТРУКТУРА

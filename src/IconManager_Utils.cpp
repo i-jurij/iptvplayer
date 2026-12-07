@@ -65,24 +65,50 @@ std::string IconManager::GetCacheDir() {
     //   macOS   -> ~/Library/Caches
     base = wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Cache);
 
-    // На Windows GetUserDir(Dir_Cache) возвращает только AppData\Local,
-    // поэтому добавляем подкаталог приложения.
+    // GetUserDir(Dir_Cache) возвращает базу кеша БЕЗ подкаталога приложения
+    // (Linux: ~/.cache, macOS: ~/Library/Caches, Win: AppData\Local).
+    // Добавляем подкаталог приложения на ВСЕХ платформах, иначе на Linux
+    // иконки оказываются прямо в ~/.cache/icons. Директория иконок
+    // ("icons") добавляется дальше в GetIconPath/GetSvgPath/Delete*.
 #if defined(__WXMSW__)
     if (!base.IsEmpty())
       base += "\\iptvplayer\\Cache";
+#else
+    if (!base.IsEmpty())
+      base += "/iptvplayer";
 #endif
 
-    // --- Fallback 1: старый проверенный код (актуален для Linux) ---
+    // --- Fallback 1: ручной расчёт пути (актуален для Linux/macOS) ---
+    // GetUserDir(Dir_Cache) возвращает пустую строку не только если HOME
+    // не определён, но и если каталог кеша ещё НЕ существует — wx
+    // отбрасывает непроверенные пути. Типичный случай: свежая учётная
+    // запись, ~/.cache ещё не создана ни одним приложением.
     if (base.IsEmpty()) {
       wxString home = wxGetenv("XDG_CACHE_HOME");
       if (home.IsEmpty() || !wxFileName(home).IsAbsolute()) {
-        home = wxFileName::GetHomeDir() + "/.cache";
-        base = home + "/iptvplayer";
+        home = wxFileName::GetHomeDir();
+        if (!home.IsEmpty())
+          home += "/.cache"; // GetHomeDir() может вернуть "" — тогда не
+                             // склеиваем "/.cache" с пустотой
       }
-      if (!base.IsEmpty())
-        LOG_WARN("IconManager: GetUserDir(Dir_Cache) failed, using manual "
-                     "fallback: %s",
-                     base);
+
+      if (!home.IsEmpty()) {
+        base = home + "/iptvplayer";
+        // Проверяем записываемость ЗДЕСЬ: если каталог не создаётся
+        // (read-only home, недоступный XDG-путь), сбрасываем base —
+        // тогда сработает Fallback 2 (temp dir) вместо молчаливого
+        // использования сломанного пути.
+        if (!wxFileName::DirExists(base)) {
+          if (!wxFileName::Mkdir(base, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+            LOG_WARN("IconManager: fallback cache dir not writable: %s", base);
+            base.clear();
+          }
+        }
+        if (!base.IsEmpty())
+          LOG_WARN("IconManager: GetUserDir(Dir_Cache) failed, using manual "
+                   "fallback: %s",
+                   base);
+      }
     }
 
     // --- Fallback 2: временная директория ---
