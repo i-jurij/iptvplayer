@@ -367,7 +367,7 @@ void MainFrame::LoadVodPage(bool reset) {
     m_moviesActivity->Start();
   }
 
-  constexpr int kPageSize = 200;
+  constexpr int kPageSize = xtream::XtreamDatabase::kDefaultPageSize;
   std::vector<xtream::XtreamDatabase::VodStream> page;
   if (m_currentVodCategoryId == kAllCategoryId)
     page = db->GetAllVodPage(m_lastVodStreamId, kPageSize);
@@ -402,6 +402,20 @@ void MainFrame::LoadVodPage(bool reset) {
   else
     m_moviesCards->AppendItems(items);
   ApplyMoviesSort();
+
+  // Infinite-scroll gate: MUST run AFTER SetItems/AppendItems.
+  // SetItems() resets m_lastFetchHadMore to false (new list = new state),
+  // so calling SetHasMore before it would be wiped out immediately.
+  // AppendItems() does not touch the flag, but placing the call after both
+  // keeps the invariant "the flag always reflects the last fetch result"
+  // independent of reset/append branch.
+  const bool more = (page.size() >= static_cast<size_t>(kPageSize));
+  m_moviesCards->SetHasMore(more);
+
+  LOG_DEBUG("MainFrame::LoadVodPage: reset=%d cat=%d page=%zu lastId=%lld "
+            "more=%d",
+            reset ? 1 : 0, m_currentVodCategoryId, page.size(),
+            static_cast<long long>(m_lastVodStreamId), more ? 1 : 0);
 
   if (reset) {
     m_moviesCards->SetEmptyMessage(m_moviesCards->GetMediaKey(0).empty()

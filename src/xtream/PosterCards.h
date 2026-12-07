@@ -50,6 +50,12 @@ public:
   // Search); pass DB count for paginated category views.
   void SetTotalCount(size_t total);
 
+  // Infinite-scroll gate: true iff the last fetched page was a full page
+  // (page.size() >= kPageSize). The owning panel sets this right after the
+  // page fetch, synchronously on the UI thread — no races. Decision is
+  // based on the actual fetch result, not on a potentially stale COUNT(*).
+  void SetHasMore(bool more) { m_lastFetchHadMore = more; }
+
   using LoadMoreCallback = std::function<void()>;
   void SetLoadMoreCallback(LoadMoreCallback cb) {
     m_loadMoreCallback = std::move(cb);
@@ -106,6 +112,7 @@ private:
   ActivateCallback m_onActivate;
   LoadMoreCallback m_loadMoreCallback;
   bool m_loadMoreInFlight = false;
+  bool m_lastFetchHadMore = false;
   wxString m_emptyMessage;
   ContextCallback m_onContext;
   ToggleCallback m_onFavoriteToggle;
@@ -138,7 +145,6 @@ private:
   // `cardRect` (обычно — из CardRectForIndex). Внутри — IconZonesDip +
   // FromDIP на каждую координату.
   std::pair<wxRect, wxRect> IconZones(const wxRect &cardRect) const;
-  LogoCache::LogoBitmapPtr m_ghostBmp;
   wxBitmap m_favFilled;
   wxBitmap m_watchFilled;
   double m_iconsScale = 0.0;

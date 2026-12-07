@@ -193,8 +193,9 @@ void CardsBase::OnScroll(wxScrollWinEvent &evt) {
       m_logoTimer.Stop();
   }
 
-  // Near-bottom trigger for infinite scroll.
-  if (m_rowH > 0) {
+  // Near-bottom trigger for infinite scroll. Guarded against empty list
+  // so a fresh panel (before first SetItems) does not spuriously fire.
+  if (m_rowH > 0 && !m_channels.empty()) {
     const int vh = GetVirtualSize().GetHeight();
     const int ch = GetClientSize().GetHeight();
     if (vh > 0 && newY + ch >= vh - 3 * m_rowH)
@@ -239,7 +240,7 @@ void CardsBase::OnMouseWheel(wxMouseEvent &evt) {
     }
     // Near-bottom trigger (wheel scroll applied by default handler; check
     // here in CallAfter so the new position is already in effect).
-    if (self->m_rowH > 0) {
+    if (self->m_rowH > 0 && !self->m_channels.empty()) {
       int sy = 0;
       self->GetViewStart(nullptr, &sy);
       int py = 20;

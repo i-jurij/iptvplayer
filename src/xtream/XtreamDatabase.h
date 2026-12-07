@@ -23,6 +23,11 @@ public:
   void Close();
   bool IsOpen() const;
 
+  // Default limit for paginated DB reads (GetAllSeriesPage / GetSeriesPage /
+  // GetAllVodPage / GetVodPage). Shared by SeriesPanel and MainFrame Movies
+  // so both panels stay in sync when tuning infinite-scroll batch size.
+  static constexpr int kDefaultPageSize = 100;
+
   // ---- meta (key/value) ----
   bool SetMeta(const std::string &key, const std::string &value);
   std::string GetMeta(const std::string &key) const;

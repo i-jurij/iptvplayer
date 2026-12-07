@@ -103,6 +103,7 @@ void PosterCards::SetItems(std::vector<PosterItem> &&items) {
   ClearAllCaches(true, true);
 
   m_loadMoreInFlight = false;
+  m_lastFetchHadMore = false;
 
   const int winId = this->GetId();
   CallAfterSafeById(winId, [winId](wxWindow *w) {
@@ -242,11 +243,11 @@ void PosterCards::UpdateLayout() {
   m_colW = m_cardW + m_gapX;
   m_rowH = m_cardH + m_gapY;
 
-  m_cols = std::max(1, clientW / std::max(1, m_colW));
-  // Cap by total (DB) count when known; otherwise by loaded count.
-  const int cap = (m_totalCount > 0)
-                      ? static_cast<int>(m_totalCount)
-                      : static_cast<int>(m_channels.size());
+    m_cols = std::max(1, clientW / std::max(1, m_colW));
+  // Cap by loaded count. Virtual size matches loaded content so that
+  // OnNearBottom (which checks against GetVirtualSize) fires at the real
+  // bottom of loaded items, not at a speculative DB-size bottom.
+  const int cap = static_cast<int>(m_channels.size());
   m_cols = std::min(m_cols, std::max(1, cap));
 
   const int totalGridWidth =
@@ -254,7 +255,7 @@ void PosterCards::UpdateLayout() {
   m_gridOffsetX = std::max(0, (clientW - totalGridWidth) / 2);
 
   const int totalW = std::max(clientW, totalGridWidth);
-  const size_t count = (m_totalCount > 0) ? m_totalCount : m_channels.size();
+  const size_t count = m_channels.size();
   const size_t rows =
       count == 0 ? 1
                  : (count + static_cast<size_t>(m_cols) - 1) /
@@ -263,27 +264,6 @@ void PosterCards::UpdateLayout() {
   SetVirtualSize(totalW, totalH);
 
   m_contentScale = GetContentScale(this);
-
-  // One shared ghost bitmap for not-yet-loaded indexes. All ghost slots
-  // reference the same shared_ptr — memory cost is one bitmap, not N.
-  {
-    const double cs = m_contentScale;
-    const int pw = std::max(1, static_cast<int>(std::round(m_cardW * cs)));
-    const int ph = std::max(1, static_cast<int>(std::round(m_cardH * cs)));
-    wxBitmap bmp(pw, ph);
-    bmp.SetScaleFactor(cs);
-    wxMemoryDC mdc(bmp);
-    const bool dark = ShouldUseDarkColors();
-    const wxColour bg = dark ? wxColour(50, 53, 55) : wxColour(210, 210, 210);
-    const wxColour border =
-        dark ? wxColour(80, 83, 85) : wxColour(170, 170, 170);
-    mdc.SetPen(wxPen(border));
-    mdc.SetBrush(wxBrush(bg));
-    mdc.DrawRectangle(0, 0, m_layout.cardW,
-                      m_layout.logoH + m_layout.titleH);
-    mdc.SelectObject(wxNullBitmap);
-    m_ghostBmp = std::make_shared<wxBitmap>(std::move(bmp));
-  }
 
   ClearAllCaches(false, true);
   m_requestedPosters.clear();
@@ -308,17 +288,6 @@ void PosterCards::RenderTile(size_t index) {
   const double cs = m_contentScale;
   const int physCardW = std::max(1, static_cast<int>(std::round(m_cardW * cs)));
   const int physCardH = std::max(1, static_cast<int>(std::round(m_cardH * cs)));
-
-  // Ghost placeholder for items beyond the currently loaded range.
-  // Shared m_ghostBmp — one bitmap reused for all unloaded slots. Ghost
-  // is only rendered for visible indexes (paint loop), so memory stays at
-  // a single bitmap regardless of total count.
-  if (index >= m_channels.size()) {
-    if (m_ghostBmp && m_ghostBmp->IsOk()) {
-      m_tileCache.Put(index, m_ghostBmp);
-    }
-    return;
-  }
 
   if (index >= m_items.size())
     return;
@@ -768,21 +737,27 @@ void PosterCards::SetTotalCount(size_t total) {
   // Reset in-flight flag: fresh total means a new page (or full reload) has
   // landed, and the next near-bottom trigger is allowed again.
   m_loadMoreInFlight = false;
-  if (m_totalCount == total)
-    return;
   m_totalCount = total;
-  UpdateLayout();
-  Refresh();
+  // No UpdateLayout/Refresh here: virtual size depends on
+  // m_channels.size() (see UpdateLayout), which is updated by
+  // SetItems/AppendItems. m_totalCount is log-only now; the infinite-scroll
+  // gate is m_lastFetchHadMore (set via SetHasMore by the owning panel).
+  LOG_DEBUG("PosterCards::SetTotalCount: total=%zu loaded=%zu", total,
+            m_channels.size());
 }
 
 void PosterCards::OnNearBottom() {
+  LOG_DEBUG("PosterCards::OnNearBottom: loaded=%zu total=%zu more=%d "
+            "inFlight=%d cb=%d",
+            m_channels.size(), m_totalCount, m_lastFetchHadMore ? 1 : 0,
+            m_loadMoreInFlight ? 1 : 0, m_loadMoreCallback ? 1 : 0);
   if (!m_loadMoreCallback || m_loadMoreInFlight)
     return;
-  // No total known → infinite scroll not configured; never trigger.
-  if (m_totalCount == 0)
-    return;
-  // Already fully loaded → nothing to do.
-  if (m_channels.size() >= m_totalCount)
+  // Gate: the panel says whether the LAST fetched page was a full page.
+  // Replaces the old `loaded >= total` check: COUNT(*) may go stale after
+  // a catalog refresh during scroll (loaded > total would block loading
+  // forever), while the fetch-result flag is always up to date.
+  if (!m_lastFetchHadMore)
     return;
   m_loadMoreInFlight = true;
   m_loadMoreCallback();

@@ -30,7 +30,8 @@
 
 namespace {
 
-constexpr int kPageSize = 200;
+// Alias to the shared pagination constant. 
+constexpr int kPageSize = xtream::XtreamDatabase::kDefaultPageSize;
 
 int64_t ParseSeriesMediaKey(const std::string &key) {
   if (key.size() <= 7 || key.compare(0, 7, "series:") != 0)
@@ -930,6 +931,21 @@ void SeriesPanel::LoadSeriesPage(bool reset) {
           m_cards->GetMediaKey(0).empty() ? _U("Empty category") : wxString());
     }
   }
+
+  // Infinite-scroll gate: MUST run AFTER SetItems/AppendItems.
+  // SetItems() resets m_lastFetchHadMore to false (new list = new state),
+  // so calling SetHasMore before it would be wiped out immediately.
+  // AppendItems() does not touch the flag, but placing the call after both
+  // keeps the invariant "the flag always reflects the last fetch result"
+  // independent of reset/append branch.
+  const bool more = (page.size() >= static_cast<size_t>(kPageSize));
+  if (m_cards)
+    m_cards->SetHasMore(more);
+
+  LOG_DEBUG("SeriesPanel::LoadSeriesPage: reset=%d cat=%d page=%zu "
+            "lastId=%lld more=%d",
+            reset ? 1 : 0, m_currentCategoryId, page.size(),
+            static_cast<long long>(m_lastSeriesId), more ? 1 : 0);
 
   UpdateInfoLabel();
 
