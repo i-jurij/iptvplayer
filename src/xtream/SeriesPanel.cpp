@@ -1026,6 +1026,7 @@ void SeriesPanel::OnCategoryChanged(wxCommandEvent &) {
 
   m_currentCategoryId = m_categoryIds[sel];
   LoadSeriesPage(true);
+  m_cards->SetScrollY(0);
 }
 
 void SeriesPanel::OnSeriesSelected(const std::string &mediaKey,

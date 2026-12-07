@@ -330,6 +330,7 @@ void MainFrame::OnMoviesCategoryChanged(wxCommandEvent &) {
   m_currentVodCategoryId = m_moviesCategoryIds[sel];
   m_moviesInfo->Clear();
   LoadVodPage(true);
+  m_moviesCards->SetScrollY(0);
 }
 
 void MainFrame::LoadVodPage(bool reset) {
