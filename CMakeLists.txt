@@ -59,9 +59,7 @@ project(iptvplayer VERSION ${PROJECT_VERSION})
 configure_file(${CMAKE_SOURCE_DIR}/version.h.in ${CMAKE_BINARY_DIR}/version.h @ONLY)
 
 
-# C++ стандарт задаётся извне, скриптом сборки:
-#   build-release.sh (обычные системы)        → -DCMAKE_CXX_STANDARD=20
-#   build-astra-full.pl (Astra 2.12, GCC 7.5) → -DCMAKE_CXX_STANDARD=17
+# C++ стандарт задаётся извне, скриптом сборки scriptscmd/build.sh
 # Если не задан — 17 как минимум для inline-переменных (C++17).
 if(NOT DEFINED CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 17)

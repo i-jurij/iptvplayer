@@ -335,7 +335,7 @@ the build stops with a `FATAL_ERROR` (not a silent skip).
 
 - **C++17 minimum, C++20 by default.** `CMakeLists.txt` falls back to
   `CMAKE_CXX_STANDARD=17` when the variable is unset (the minimum the code
-  uses; kept for old toolchains such as GCC 7.5 on Astra 2.12);
+  uses; kept for old toolchains);
   `make.sh --build` always passes `-DCMAKE_CXX_STANDARD=20` via
   `bin_ensure_binary()`.
 - **gettext (`msgfmt`, `msgmerge`)** — translation compilation and
