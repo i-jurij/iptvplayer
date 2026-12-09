@@ -103,10 +103,19 @@ void IconManager::EnqueueTask(std::function<void()> fn, int priority,
     return;
 
   std::call_once(s_initFlag, []() {
+    // Воркеры I/O-bound: curl ждёт сеть, fread ждёт диск, decode — короткий
+    // CPU-burst (5-20 мс на картинку). 16 потоков на I/O — почти 0% CPU;
+    // decode burst ограничен s_maxCurl и размером пула.
+    // Формула: max(8, min(hc * 2, 16)). 1-4 ядра → 8, 8+ → 16.
     unsigned hc = std::thread::hardware_concurrency();
     size_t numThreads =
-        (hc == 0 ? 2u : std::max<unsigned>(2, std::min<unsigned>(hc, 8)));
-    s_maxCurl = std::max<size_t>(1, numThreads / 2);
+        (hc == 0 ? 8u
+                 : static_cast<size_t>(
+                       std::max(8u, std::min(hc * 2, 16u))));
+    // s_maxCurl ограничивает параллельные curl отдельно от пула:
+    // 8 воркеров → 4 curl, 16 воркеров → 8 curl. Остальные воркеры —
+    // диск/декод/SVG. Сеть не страдает от увеличения пула.
+    s_maxCurl = std::max<size_t>(4, numThreads / 2);
     s_workers.reserve(numThreads);
     LOG_DEBUG("IconManager: starting thread pool with %zu workers", numThreads);
     for (size_t i = 0; i < numThreads; ++i) {
@@ -157,10 +166,10 @@ void IconManager::Shutdown() {
 void IconManager::EnsureIconAsync(const std::string &playlist,
                                   const std::string &channel,
                                   const std::string &url, IconCallback cb) {
-  // PROFILE_SCOPE("IconManager::EnsureIconAsync");
-  // LOG_DEBUG("IconManager::EnsureIconAsync p=%s c=%s url=%s thread=%zu",
-  //         playlist.c_str(), channel.c_str(), SanitizeUrlForLog(url).c_str(),
-  //       std::hash<std::thread::id>{}(std::this_thread::get_id()));
+   PROFILE_SCOPE("IconManager::EnsureIconAsync");
+   LOG_DEBUG("IconManager::EnsureIconAsync p=%s c=%s url=%s thread=%zu",
+           playlist.c_str(), channel.c_str(), SanitizeUrlForLog(url).c_str(),
+         std::hash<std::thread::id>{}(std::this_thread::get_id()));
 
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxNullBitmap);
@@ -221,6 +230,8 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
       webpPath.substr(0, webpPath.size() - 5) + ".marker";
 
   EnqueueTask([=]() {
+    LOG_DEBUG("[DIAG] IM::LoadMasterFromDisk p=%s c=%s",
+              playlist.c_str(), channel.c_str());
     // Файлы на диске — первичный факт; проверяем один раз, результат
     // переиспользуется в секциях 1/2/3 (один stat на файл).
     const bool hasSvg = wxFileName(wxString::FromUTF8(svgPath)).FileExists();
@@ -751,6 +762,8 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
 
   EnqueueTask(
       [playlist, channel, url, cb, basePath, markerPath]() {
+        LOG_DEBUG("[DIAG] IM::Download start p=%s c=%s url=%s",
+                  playlist.c_str(), channel.c_str(), url.c_str());
         // --- 1. Проверяем permanent маркер ---
         {
           wxFileName marker(wxString::FromUTF8(markerPath));
@@ -773,6 +786,8 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
         // --- 2. Скачиваем ---
         std::vector<unsigned char> buffer;
         auto [ok, errorType] = DownloadIconToBuffer(url, buffer);
+        LOG_DEBUG("[DIAG] IM::Download done ok=%d type=%d size=%zu", ok ? 1 : 0,
+                  (int)errorType, buffer.size());
         if (!ok) {
           SaveErrorMarkerAsync(basePath, errorType, cb);
           return;

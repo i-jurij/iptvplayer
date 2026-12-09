@@ -190,6 +190,7 @@ void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
   }
 
   EnqueueTask([svgText, cb]() {
+    LOG_DEBUG("[DIAG] IM::RenderSvg size=%zu", svgText.size());
     wxString wxSvg = wxString::FromUTF8(svgText);
     const wxSize baseSize(256, 256);
 
@@ -229,6 +230,7 @@ void IconManager::DecodePngAsync(const std::vector<unsigned char> &data,
   }
 
   EnqueueTask([data, cb]() {
+    LOG_DEBUG("[DIAG] IM::DecodePng size=%zu", data.size());
     wxMemoryInputStream stream(data.data(), data.size());
     wxImage img(stream, wxBITMAP_TYPE_PNG);
 
@@ -260,6 +262,7 @@ void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
   }
 
   EnqueueTask([data, cb]() {
+    LOG_DEBUG("[DIAG] IM::DecodeWebp size=%zu", data.size());
     int w = 0, h = 0;
 
     if (!WebPGetInfo(data.data(), data.size(), &w, &h) || w <= 0 || h <= 0) {

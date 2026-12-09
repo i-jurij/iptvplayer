@@ -67,6 +67,8 @@ wxBitmap CardsBase::CreateTileBackground(int w, int h) {
 }
 
 void CardsBase::RenderTile(size_t index) {
+  LOG_DEBUG("[DIAG] CB::RenderTile start idx=%zu", index);
+
   if (index >= m_channels.size())
     return;
 
@@ -193,6 +195,8 @@ void CardsBase::RenderTile(size_t index) {
   mdc.SelectObject(wxNullBitmap);
 
   m_tileCache.Put(index, std::make_shared<wxBitmap>(std::move(bmp)));
+
+  LOG_DEBUG("[DIAG] CB::RenderTile done idx=%zu", index);
 }
 
 void CardsBase::OnEnvironmentChanged(wxEvent &evt) {

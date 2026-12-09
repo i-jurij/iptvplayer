@@ -314,7 +314,7 @@ void CardsBase::DrawCardBase(wxDC &dc, size_t index, const wxRect &rect,
 }
 
 void CardsBase::MarkCardDirty(int index) {
-  if (index < 0)
+  if (index < 0 || m_cols <= 0)
     return;
   int row = index / m_cols;
   int col = index % m_cols;
@@ -323,26 +323,39 @@ void CardsBase::MarkCardDirty(int index) {
   if (!m_redrawTimer.IsRunning())
     m_redrawTimer.StartOnce(16);
 
-  int x = m_gridOffsetX + col * m_colW;
-  int y = row * m_rowH;
-  RefreshRect(wxRect(x, y, m_cardW, m_cardH), false);
+  // RefreshRect ожидает client coordinates. m_gridOffsetX + col*m_colW —
+  // виртуальные, для карточек ниже кромки viewport уезжают за границу
+  // клиентской области и игнорируются. 
+  wxRect virt(m_gridOffsetX + col * m_colW, row * m_rowH, m_cardW, m_cardH);
+  wxPoint clientTopLeft;
+  CalcScrolledPosition(virt.x, virt.y, &clientTopLeft.x, &clientTopLeft.y);
+  wxRect clientRect(clientTopLeft.x, clientTopLeft.y, virt.width, virt.height);
+  RefreshRect(clientRect, false);
 }
 
 void CardsBase::OnRedrawTimer(wxTimerEvent &) {
   if (m_dirtyCards.empty())
     return;
   wxRect dirty;
+  bool hasDirty = false;
   for (int idx : m_dirtyCards) {
-    if (idx < 0 || idx >= (int)m_channels.size())
+    if (idx < 0 || idx >= (int)m_channels.size() || m_cols <= 0)
       continue;
     int row = idx / m_cols;
     int col = idx % m_cols;
-    int x = m_gridOffsetX + col * m_colW;
-    int y = row * m_rowH;
-    dirty.Union(wxRect(x, y, m_cardW, m_cardH));
+    // См. MarkCardDirty: RefreshRect ожидает client coordinates,
+    // конвертируем через CalcScrolledPosition.
+    wxRect virt(m_gridOffsetX + col * m_colW, row * m_rowH, m_cardW, m_cardH);
+    wxPoint clientTopLeft;
+    CalcScrolledPosition(virt.x, virt.y, &clientTopLeft.x, &clientTopLeft.y);
+    wxRect clientRect(clientTopLeft.x, clientTopLeft.y, virt.width,
+                      virt.height);
+    dirty.Union(clientRect);
+    hasDirty = true;
   }
   m_dirtyCards.clear();
-  RefreshRect(dirty, false);
+  if (hasDirty)
+    RefreshRect(dirty, false);
 }
 
 void CardsBase::OnPaint(wxPaintEvent &) {
@@ -408,21 +421,5 @@ void CardsBase::OnPaint(wxPaintEvent &) {
 
   if (m_focusIndex >= 0) {
     DrawCardFrame(dc, m_focusIndex, wxColour(140, 140, 140), 3);
-  }
-
-  static wxLongLong lastWarm = 0;
-  wxLongLong now = wxGetUTCTimeMillis();
-
-  if (now - lastWarm > 50) {
-    lastWarm = now;
-    int winId = this->GetId();
-    CallAfterSafeById(winId, [](wxWindow *w) {
-      auto *self = dynamic_cast<CardsBase *>(w);
-      if (!self)
-        return;
-      if (self->m_closing)
-        return;
-      self->WarmUpTiles();
-    });
   }
 }

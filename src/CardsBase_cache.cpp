@@ -11,6 +11,7 @@
 
 void CardsBase::RequestLogo(size_t index) {
   PROFILE_SCOPE("CardsBase::RequestLogo");
+  LOG_DEBUG("[DIAG] CB::RequestLogo idx=%zu", index);
 
   if (auto *mf = GetMainFrame();
       mf && mf->m_gridState != ChannelsViewState::Ready)
@@ -44,11 +45,31 @@ void CardsBase::RequestLogo(size_t index) {
   if (LogoCache::GetCachedBitmapPtr(key))
     return;
 
+  // Дедуп: ключ уже в полёте (RequestLogo или ProcessLogoQueue).
+  LOG_DEBUG("[DIAG] CB::RequestLogo check key=%s pending=%d", key.c_str(),
+            (int)m_pendingLogoKeys.count(key));
+  if (m_pendingLogoKeys.count(key))
+    return;
+
+  // Лимит: все слоты заняты — в очередь с приоритетом 0 (как фаворит).
+  // Голый return оставил бы карточку без логотипа до случайного paint.
+  // Priority 1 ставил видимый канал вровень с prefetch — при полной
+  // очереди (см. лог: queue=22, launched=1) видимый ждал за prefetch.
+  // Priority 0 — в голову очереди, впереди prefetch.
+  if (m_activeLoads >= m_dynamicParallel) {
+    EnqueueLogoPriority(index, 0);
+    return;
+  }
+
   uint64_t ver = m_channelsVersion.load(std::memory_order_relaxed);
   uint64_t cacheVer = m_cacheVersion.load(std::memory_order_relaxed);
 
+  m_pendingLogoKeys.insert(key);
   m_activeLoads++;
   m_lastLoadStart = wxGetUTCTimeMillis();
+
+  LOG_DEBUG("[DIAG] CB::RequestLogo START idx=%zu active=%d par=%d url=%s",
+            index, m_activeLoads, m_dynamicParallel, url.c_str());
 
   LogoCache::GetLogoAsync(
       chCopy.getPlaylistName(), chCopy.getName(), url, physW, physH,
@@ -64,174 +85,21 @@ void CardsBase::RequestLogo(size_t index) {
 
         wxTheApp->CallAfter([this, idx_copy, ver_copy, cacheVer_copy, key_copy,
                              bmp_copy, ch_copy]() {
+          LOG_DEBUG("[DIAG] CB::RequestLogo DONE idx=%zu bmp=%d active=%d",
+                    idx_copy, (bmp_copy && bmp_copy->IsOk()) ? 1 : 0,
+                    m_activeLoads);
+          // Снимаем ключ ПЕРВОЙ строкой — до всех проверок версий.
+          // Иначе при смене версий ключ залипнет навсегда.
+          m_pendingLogoKeys.erase(key_copy);
+
           if (m_activeLoads > 0)
             m_activeLoads--;
 
-          if (m_channelsVersion.load(std::memory_order_relaxed) != ver_copy)
-            return;
-          if (m_cacheVersion.load(std::memory_order_relaxed) != cacheVer_copy)
-            return;
-          if (idx_copy >= m_channels.size())
-            return;
-
-          const Channel &cur = m_channels[idx_copy];
-          if (cur.getName() != ch_copy.getName() ||
-              cur.getPlaylistName() != ch_copy.getPlaylistName())
-            return;
-          if (!bmp_copy || !bmp_copy->IsOk() || m_closing)
-            return;
-
-          // tile‑only: обновляем только тайл и карточку
-          RenderTile(idx_copy);
-          MarkCardDirty((int)idx_copy);
-
-          if (!m_logoQueuePQ.empty() && !m_logoTimer.IsRunning())
-            m_logoTimer.Start(20);
-        });
-      },
-      cs);
-}
-
-void CardsBase::ProcessLogoQueue(wxTimerEvent &) {
-  PROFILE_SCOPE("CardsBase::ProcessLogoQueue");
-
-  if (auto *mf = GetMainFrame();
-      mf && mf->m_gridState != ChannelsViewState::Ready)
-    return;
-
-  if (wxWindow *top = wxGetTopLevelParent(this)) {
-    if (auto *mf = dynamic_cast<MainFrame *>(top)) {
-      if (!mf->AreLogosEnabled()) {
-        m_logoTimer.Stop();
-        m_logoQueuePQ.clear();
-        return;
-      }
-    }
-  }
-
-  // --- Динамический параллелизм ---
-  if (m_lastLoadTimeMs < 40 && m_dynamicParallel < MAX_PARALLEL_LOADS)
-    m_dynamicParallel++;
-  else if (m_lastLoadTimeMs > 120 && m_dynamicParallel > MIN_PARALLEL_LOADS)
-    m_dynamicParallel--;
-
-  if (m_dynamicParallel < MIN_PARALLEL_LOADS)
-    m_dynamicParallel = MIN_PARALLEL_LOADS;
-  if (m_dynamicParallel > MAX_PARALLEL_LOADS)
-    m_dynamicParallel = MAX_PARALLEL_LOADS;
-
-  if (m_activeLoads >= m_dynamicParallel)
-    return;
-
-  if (m_logoQueuePQ.empty()) {
-    m_logoTimer.Stop();
-    return;
-  }
-
-  LogoTask task = m_logoQueuePQ.front();
-  m_logoQueuePQ.pop_front();
-
-  size_t index = task.index;
-  if (index >= m_channels.size())
-    return;
-
-  const Channel ch = m_channels[index];
-  const std::string url = ch.getLogo();
-  if (url.empty())
-    return;
-
-  double cs = GetContentScale(this);
-  int physW = std::max(1, (int)std::round(m_logoW * cs));
-  int physH = std::max(1, (int)std::round(m_logoH * cs));
-  int scale100 = std::max(100, (int)std::round(cs * 100.0));
-  const uint64_t ver = m_channelsVersion.load(std::memory_order_relaxed);
-
-  const std::string key = LogoCache::MakeScaledKey(
-      ch.getPlaylistName(), ch.getName(), physW, physH, scale100);
-
-  if (LogoCache::GetCachedBitmapPtr(key))
-    return;
-
-  // --- Предиктивный prefetch ---
-  int sx, sy;
-  GetViewStart(&sx, &sy);
-  int px, py;
-  GetScrollPixelsPerUnit(&px, &py);
-  if (px <= 0)
-    px = 1;
-  if (py <= 0)
-    py = 1;
-
-  const int scrollY = sy * py;
-  const int clientH = GetClientSize().GetHeight();
-  const int row = index / m_cols;
-  const int y = row * m_rowH;
-
-  bool visible = !(y + m_rowH < scrollY - m_rowH * 2 ||
-                   y > scrollY + clientH + m_rowH * 2);
-
-  if (visible && task.priority > 1) {
-    EnqueueLogoPriority(index, 1);
-    return;
-  }
-
-  int prefetchRows = 4;
-  int predictedRow = row + m_scrollDirection * prefetchRows;
-
-  if (m_scrollDirection != 0) {
-    int totalRows = (int)((m_channels.size() + m_cols - 1) / m_cols);
-    if (predictedRow >= 0 && predictedRow < totalRows) {
-      int predictedIndex = predictedRow * m_cols + (index % m_cols);
-      if (predictedIndex < (int)m_channels.size()) {
-        const Channel preCh = m_channels[predictedIndex];
-        const std::string preUrl = preCh.getLogo();
-        if (!preUrl.empty()) {
-          const std::string preKey = LogoCache::MakeScaledKey(
-              preCh.getPlaylistName(), preCh.getName(), physW, physH, scale100);
-          if (!LogoCache::GetCachedBitmapPtr(preKey)) {
-            EnqueueLogoPriority(predictedIndex, 2);
-          }
-        }
-      }
-    }
-  }
-
-  bool isFav = false;
-  if (MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this))) {
-    isFav = mf->getApplication()->getFavoritesManager().isFavorite(ch);
-  }
-  int basePriority = isFav ? 0 : task.priority;
-  if (basePriority != task.priority) {
-    EnqueueLogoPriority(index, basePriority);
-    return;
-  }
-
-  if (m_loadingPaused.load(std::memory_order_relaxed)) {
-    EnqueueLogoPriority(index, task.priority);
-    return;
-  }
-
-  const uint64_t cacheVer = m_cacheVersion.load(std::memory_order_relaxed);
-
-  m_activeLoads++;
-  m_lastLoadStart = wxGetUTCTimeMillis();
-
-  LogoCache::GetLogoAsync(
-      ch.getPlaylistName(), ch.getName(), url, physW, physH, /*dpiY=*/0,
-      [this, index, ver, cacheVer, key, ch](LogoCache::LogoBitmapPtr bmpPtr) {
-        auto bmp_copy = bmpPtr;
-        auto key_copy = key;
-        auto ch_copy = ch;
-        auto idx_copy = index;
-        auto ver_copy = ver;
-        auto cacheVer_copy = cacheVer;
-
-        wxTheApp->CallAfter([this, idx_copy, ver_copy, cacheVer_copy, key_copy,
-                             bmp_copy, ch_copy]() {
-          if (m_activeLoads > 0)
-            m_activeLoads--;
-
-          // --- Измеряем время загрузки ---
+          // Измеряем время и здесь: первый показ идёт через
+          // RequestLogo, и без этого адаптив слеп (m_lastLoadTimeMs
+          // менялся только в ProcessLogoQueueImpl). Замер — до проверок
+          // версий, как и в Impl: даже «устаревшая» загрузка даёт честную
+          // длительность, EMA не теряет данные.
           int elapsed = 0;
           if (m_lastLoadStart > 0) {
             wxLongLong delta = wxGetUTCTimeMillis() - m_lastLoadStart;
@@ -255,14 +123,206 @@ void CardsBase::ProcessLogoQueue(wxTimerEvent &) {
           if (!bmp_copy || !bmp_copy->IsOk() || m_closing)
             return;
 
+          // tile‑only: обновляем только тайл и карточку
           RenderTile(idx_copy);
           MarkCardDirty((int)idx_copy);
 
           if (!m_logoQueuePQ.empty() && !m_logoTimer.IsRunning())
-            m_logoTimer.Start(20);
+            m_logoTimer.StartOnce(1);
         });
       },
       cs);
+}
+
+void CardsBase::ProcessLogoQueue(wxTimerEvent &) { ProcessLogoQueueImpl(); }
+
+void CardsBase::ProcessLogoQueueImpl() {
+  PROFILE_SCOPE("CardsBase::ProcessLogoQueue");
+  LOG_DEBUG("[DIAG] CB::ProcessLogoQueueImpl start queue=%zu active=%d par=%d",
+            m_logoQueuePQ.size(), m_activeLoads, m_dynamicParallel);
+
+  if (auto *mf = GetMainFrame();
+      mf && mf->m_gridState != ChannelsViewState::Ready)
+    return;
+
+  if (wxWindow *top = wxGetTopLevelParent(this)) {
+    if (auto *mf = dynamic_cast<MainFrame *>(top)) {
+      if (!mf->AreLogosEnabled()) {
+        m_logoTimer.Stop();
+        m_logoQueuePQ.clear();
+        return;
+      }
+    }
+  }
+
+  // Адаптив отключён: m_lastLoadTimeMs включает ожидание воркера
+  // IconManager, из-за чего параллелизм режется при насыщении пула.
+  // Сеть ограничивает curl-лимит, CPU — пул воркеров.
+  m_dynamicParallel = m_maxParallelLoads;
+
+  if (m_logoQueuePQ.empty()) {
+    m_logoTimer.Stop();
+    return;
+  }
+
+  // Потолок итераций: весь текущий бэклог + запас на requeue. Защита
+  // от зацикливания, если все задачи в очереди — requeue-ветки.
+  int maxIter = (int)m_logoQueuePQ.size() + m_dynamicParallel * 2;
+  int iter = 0;
+
+  while (iter++ < maxIter && !m_logoQueuePQ.empty() &&
+         m_activeLoads < m_dynamicParallel) {
+
+    // Requeue-ветка paused: pause не меняется за тик → break, не continue.
+    if (m_loadingPaused.load(std::memory_order_relaxed))
+      break;
+
+    LogoTask task = m_logoQueuePQ.front();
+    m_logoQueuePQ.pop_front();
+
+    size_t index = task.index;
+    if (index >= m_channels.size())
+      continue;
+
+    const Channel ch = m_channels[index];
+    const std::string url = ch.getLogo();
+    if (url.empty())
+      continue;
+
+    double cs = GetContentScale(this);
+    int physW = std::max(1, (int)std::round(m_logoW * cs));
+    int physH = std::max(1, (int)std::round(m_logoH * cs));
+    int scale100 = std::max(100, (int)std::round(cs * 100.0));
+    const uint64_t ver = m_channelsVersion.load(std::memory_order_relaxed);
+
+    const std::string key = LogoCache::MakeScaledKey(
+        ch.getPlaylistName(), ch.getName(), physW, physH, scale100);
+
+    if (LogoCache::GetCachedBitmapPtr(key))
+      continue;
+
+    if (m_pendingLogoKeys.count(key))
+      continue;
+
+    // --- Предиктивный prefetch ---
+    int sx, sy;
+    GetViewStart(&sx, &sy);
+    int px, py;
+    GetScrollPixelsPerUnit(&px, &py);
+    if (px <= 0)
+      px = 1;
+    if (py <= 0)
+      py = 1;
+
+    const int scrollY = sy * py;
+    const int clientH = GetClientSize().GetHeight();
+    const int row = index / m_cols;
+    const int y = row * m_rowH;
+
+    bool visible = !(y + m_rowH < scrollY - m_rowH * 2 ||
+                     y > scrollY + clientH + m_rowH * 2);
+
+    if (visible && task.priority > 1) {
+      EnqueueLogoPriority(index, 1);
+      continue;
+    }
+
+    int prefetchRows = 4;
+    int predictedRow = row + m_scrollDirection * prefetchRows;
+
+    if (m_scrollDirection != 0) {
+      int totalRows = (int)((m_channels.size() + m_cols - 1) / m_cols);
+      if (predictedRow >= 0 && predictedRow < totalRows) {
+        int predictedIndex = predictedRow * m_cols + (index % m_cols);
+        if (predictedIndex < (int)m_channels.size()) {
+          const Channel preCh = m_channels[predictedIndex];
+          const std::string preUrl = preCh.getLogo();
+          if (!preUrl.empty()) {
+            const std::string preKey = LogoCache::MakeScaledKey(
+                preCh.getPlaylistName(), preCh.getName(), physW, physH,
+                scale100);
+            if (!LogoCache::GetCachedBitmapPtr(preKey)) {
+              EnqueueLogoPriority(predictedIndex, 2);
+            }
+          }
+        }
+      }
+    }
+
+    bool isFav = false;
+    if (MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this))) {
+      isFav = mf->getApplication()->getFavoritesManager().isFavorite(ch);
+    }
+    int basePriority = isFav ? 0 : task.priority;
+    if (basePriority != task.priority) {
+      EnqueueLogoPriority(index, basePriority);
+      continue;
+    }
+
+    const uint64_t cacheVer = m_cacheVersion.load(std::memory_order_relaxed);
+
+    LOG_DEBUG("[DIAG] CB::Impl insert key=%s", key.c_str());
+    m_pendingLogoKeys.insert(key);
+    m_activeLoads++;
+    m_lastLoadStart = wxGetUTCTimeMillis();
+
+    LogoCache::GetLogoAsync(
+        ch.getPlaylistName(), ch.getName(), url, physW, physH, /*dpiY=*/0,
+        [this, index, ver, cacheVer, key, ch](LogoCache::LogoBitmapPtr bmpPtr) {
+          auto bmp_copy = bmpPtr;
+          auto key_copy = key;
+          auto ch_copy = ch;
+          auto idx_copy = index;
+          auto ver_copy = ver;
+          auto cacheVer_copy = cacheVer;
+
+          wxTheApp->CallAfter([this, idx_copy, ver_copy, cacheVer_copy,
+                               key_copy, bmp_copy, ch_copy]() {
+            m_pendingLogoKeys.erase(key_copy);
+
+            if (m_activeLoads > 0)
+              m_activeLoads--;
+
+            // --- Измеряем время загрузки ---
+            int elapsed = 0;
+            if (m_lastLoadStart > 0) {
+              wxLongLong delta = wxGetUTCTimeMillis() - m_lastLoadStart;
+              if (delta > 0) {
+                elapsed = static_cast<int>(delta.GetLo());
+              }
+            }
+            m_lastLoadTimeMs = (m_lastLoadTimeMs * 3 + elapsed) / 4;
+
+            if (m_channelsVersion.load(std::memory_order_relaxed) != ver_copy)
+              return;
+            if (m_cacheVersion.load(std::memory_order_relaxed) != cacheVer_copy)
+              return;
+            if (idx_copy >= m_channels.size())
+              return;
+
+            const Channel &cur = m_channels[idx_copy];
+            if (cur.getName() != ch_copy.getName() ||
+                cur.getPlaylistName() != ch_copy.getPlaylistName())
+              return;
+            if (!bmp_copy || !bmp_copy->IsOk() || m_closing)
+              return;
+
+            RenderTile(idx_copy);
+            MarkCardDirty((int)idx_copy);
+
+            if (!m_logoQueuePQ.empty() && !m_logoTimer.IsRunning())
+              m_logoTimer.StartOnce(1);
+          });
+        },
+        cs);
+  }
+
+  LOG_DEBUG("[DIAG] CB::ProcessLogoQueueImpl done launched=%d queue=%zu active=%d",
+            iter, m_logoQueuePQ.size(), m_activeLoads);
+
+  // Следующий тик: если очередь не пуста — ждём timer; если пуста — стоп.
+  if (m_logoQueuePQ.empty() && m_logoTimer.IsRunning())
+    m_logoTimer.Stop();
 }
 
 void CardsBase::EnqueueLogoPriority(size_t index, int priority) {
@@ -280,7 +340,7 @@ void CardsBase::EnqueueLogoPriority(size_t index, int priority) {
       [&](const LogoTask &other) { return priority < other.priority; });
   m_logoQueuePQ.insert(it, task);
   if (!m_logoTimer.IsRunning())
-    m_logoTimer.Start(20);
+    m_logoTimer.StartOnce(1);
 }
 
 void CardsBase::WarmUpFavorites() {
@@ -349,6 +409,7 @@ void CardsBase::WarmUpFavorites() {
 
 void CardsBase::WarmUpTiles() {
   PROFILE_SCOPE("CardsBase::WarmUpTiles");
+  LOG_DEBUG("[DIAG] CB::WarmUpTiles start channels=%zu", m_channels.size());
 
   wxLongLong now = wxGetUTCTimeMillis();
   if (now < m_skipWarmupUntil)
@@ -414,6 +475,10 @@ void CardsBase::WarmUpTiles() {
             m_tileCache.Peek((size_t)index);
         if (!existing || !*existing || !(*existing)->IsOk()) {
           RenderTile((size_t)index);
+          // Точечная инвалидация: без неё карточка не увидит построенный
+          // тайл до следующего OnPaint (после удаления Refresh в A5-3
+          // в простое его не будет).
+          MarkCardDirty((int)index);
         }
         continue;
       }
@@ -423,11 +488,11 @@ void CardsBase::WarmUpTiles() {
     }
   }
 
-  if (!m_logoTimer.IsRunning() && !m_logoQueuePQ.empty()) {
-    m_logoTimer.Start(20);
-  }
+  LOG_DEBUG("[DIAG] CB::WarmUpTiles done queue=%zu", m_logoQueuePQ.size());
 
-  Refresh();
+  if (!m_logoTimer.IsRunning() && !m_logoQueuePQ.empty()) {
+    m_logoTimer.StartOnce(1);
+  }
 }
 
 void CardsBase::ClearAllCaches(bool clearLRU, bool clearTextLayout) {
@@ -447,6 +512,7 @@ void CardsBase::ClearAllCaches(bool clearLRU, bool clearTextLayout) {
 
     m_scaledKeyToIndices.clear();
     m_dirtyCards.clear();
+    m_pendingLogoKeys.clear();
   }
 
   if (m_logoTimer.IsRunning())

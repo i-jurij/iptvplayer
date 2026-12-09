@@ -10,6 +10,7 @@
 #include <thread>
 #include <wx/dcmemory.h>
 #include <wx/log.h>
+#include "LogControl.h"
 
 // --- Пул потоков для рескейлов ---
 class RescaleThreadPool {
@@ -183,6 +184,8 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
   // ConvertToImage() только на UI-потоке: wxBitmap не потокобезопасен
   // (wxThread docs: "wxBitmap ... explicitly not safe at all in secondary
   // threads"). В пул уходит готовый wxImage — там только пиксельная математика.
+  LOG_DEBUG("[DIAG] LC::Rescale ConvertToImage start p=%s c=%s w=%d h=%d",
+            p.c_str(), c.c_str(), w, h);
   wxImage img = master->ConvertToImage();
   if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
     // Невалидный мастер (в т.ч. логотипы-заглушки 1x1): разбираем pending.
@@ -197,6 +200,7 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
 
   // Захват: p, c, cb не нужны (ключи mk/sk посчитаны, ошибки — через
   // FailScaledPending, успех — через pending). img — move, без копии.
+  LOG_DEBUG("[DIAG] LC::Rescale enqueue pool sk=%s", sk.c_str());
   s_rescalePool->Enqueue([img = std::move(img), w, h, sk, mk,
                           scaleFactor]() mutable {
     // Exception-safety: bad_alloc из Rescale/GetSubImage не должен

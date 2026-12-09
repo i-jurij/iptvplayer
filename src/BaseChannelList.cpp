@@ -294,6 +294,10 @@ void BaseChannelList::LoadChannels(const std::vector<Channel> &channels,
                                    const std::string &playlistName) {
   PROFILE_SCOPE("BaseChannelList::LoadChannels");
 
+  LOG_DEBUG("[DIAG] BL::LoadChannels shown=%d paused=%d count=%zu",
+            IsShownOnScreen() ? 1 : 0,
+            m_loadingPaused.load() ? 1 : 0, channels.size());
+
   if (m_closing.load())
     return;
 
@@ -638,6 +642,10 @@ void BaseChannelList::EnqueueRowLoad(size_t row, bool highPriority) {
 
 void BaseChannelList::processLoadQueue() {
   PROFILE_SCOPE("BaseChannelList::processLoadQueue");
+
+  LOG_DEBUG("[DIAG] BL::processLoadQueue start queue=%zu pending=%zu inflight=%d",
+            m_loadQueue.size(), m_pendingLogoLoads.size(),
+            m_inflightLoads.load());
 
   if (m_closing.load())
     return;

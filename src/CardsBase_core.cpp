@@ -4,6 +4,8 @@
 #include "Profiler.h"
 #include "Utils.h"
 
+#include <thread>
+
 int CardsBase::MAX_TILE_LRU = 300;
 
 void CardsBase::InitLRULimits() {
@@ -44,6 +46,18 @@ CardsBase::CardsBase(wxWindow *parent)
   SetBackgroundStyle(wxBG_STYLE_PAINT);
   SetDoubleBuffered(true);
   SetScrollRate(0, 20);
+
+  // Потолок параллельных GetLogoAsync. Воркеры IconManager I/O-bound
+  // (curl ждёт сеть, fread ждёт диск), не CPU-bound. Реальный CPU-потолок —
+  // UI-поток (ConvertToImage + RenderTile), он не зависит от параллелизма.
+  // max(8, min(hc*2, 16)): 1-4 ядра → 8, 7+ → 16.
+  {
+    unsigned hc = std::thread::hardware_concurrency();
+    if (hc == 0)
+      hc = 8;
+    m_maxParallelLoads = std::max(8, std::min(static_cast<int>(hc * 2), 16));
+    m_dynamicParallel = m_maxParallelLoads;
+  }
 
   Bind(wxEVT_TIMER, &CardsBase::OnRedrawTimer, this, m_redrawTimer.GetId());
   Bind(wxEVT_TIMER, &CardsBase::ProcessLogoQueue, this, m_logoTimer.GetId());

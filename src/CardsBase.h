@@ -180,6 +180,10 @@ protected:
   void RequestLogo(size_t index);
   void EnqueueLogo(size_t index);
   void ProcessLogoQueue(wxTimerEvent &);
+  // Дренаж очереди: за один тик запускает до m_dynamicParallel задач.
+  // Requeue-ветки (visible-priority, fav-priority) → continue; paused → break.
+  // Потолок итераций защищает от зацикливания на requeue.
+  void ProcessLogoQueueImpl();
 
   void MarkCardDirty(int index);
   void OnRedrawTimer(wxTimerEvent &);
@@ -204,7 +208,14 @@ protected:
     int priority;
   };
 
-  std::deque<LogoTask> m_logoQueuePQ;
+    std::deque<LogoTask> m_logoQueuePQ;
+
+  // Дедуп: ключи, для которых GetLogoAsync уже в полёте (из RequestLogo
+  // или ProcessLogoQueue). Снимается в CallAfter ПЕРВОЙ строкой, до всех
+  // проверок версий — иначе при смене m_channelsVersion/m_cacheVersion
+  // ключ залипнет навсегда. Все обращения — UI-поток (RequestLogo ← OnPaint,
+  // ProcessLogoQueue ← wxTimer, колбэк ← CallAfter), мьютекс не нужен.
+  std::unordered_set<std::string> m_pendingLogoKeys;
 
   static constexpr int MAX_LOGO_QUEUE = 2000;
 
@@ -247,7 +258,10 @@ protected:
   // throttling
   wxTimer m_logoTimer;
   int m_activeLoads = 0;
-  static constexpr int MAX_PARALLEL_LOADS = 4;
+  // Потолок адаптивного m_dynamicParallel. Вычисляется в конструкторе:
+  // clamp(hardware_concurrency() / 2, 4, 8). MAX ≤ 8 = не больше воркеров
+  // IconManager. MIN 4 = порог «видимые мгновенно» (15–40 карточек).
+  int m_maxParallelLoads = 4;
 
   int FromDIP(int v) const { return wxWindow::FromDIP(v, this); }
 
