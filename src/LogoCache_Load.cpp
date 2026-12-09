@@ -298,24 +298,54 @@ void LogoCache::ClearMemory(bool force) {
   }
 
   constexpr auto kClearDebounceMs = 500LL;
+  const bool debounced = (!force && ageMs >= 0 &&
+                          ageMs < static_cast<long long>(kClearDebounceMs));
 
-  if (!force && ageMs >= 0 &&
-      ageMs < static_cast<long long>(kClearDebounceMs)) {
-    return;
-  }
-
-  s_last_clear_time = now;
-
+  // Pending дренируем ВСЕГДА, даже при debounce: IconManager::ClearMemory
+  // выбрасывает задачи из очереди без вызова их колбэков. Если pending
+  // не разобрать, s_masterPending[mk].isLoading остаётся true навсегда —
+  // следующий EnsureMasterAsync по этому каналу не запустит загрузку.
+  std::vector<LogoCallback> toFail;
   {
     std::lock_guard<std::mutex> lock(s_mutex);
-    s_scaledIndex.clear();
-    s_scaledToMaster.clear();
-    // Чистим только scaled; master-LRU и мастера сохраняем (D6 вариант A).
-    Cache().ForEach([](const std::string &, LogoEntry &e) {
-      e.scaled.clear();
-      e.scaledLastAccess.clear();
-    });
+    for (auto &kv : s_masterPending)
+      for (auto &cb : kv.second.callbacks)
+        if (cb)
+          toFail.push_back(cb);
+    s_masterPending.clear();
+    for (auto &kv : s_scaledPending)
+      for (auto &cb : kv.second.callbacks)
+        if (cb)
+          toFail.push_back(cb);
+    s_scaledPending.clear();
+
+    if (!debounced) {
+      s_scaledIndex.clear();
+      s_scaledToMaster.clear();
+      // Чистим только scaled; master-LRU и мастера сохраняем (D6 вариант A).
+      Cache().ForEach([](const std::string &, LogoEntry &e) {
+        e.scaled.clear();
+        e.scaledLastAccess.clear();
+      });
+    }
   }
+
+  // Рассылка toFail — ВСЕГДА, вне s_mutex: cb может снова зайти в
+  // LogoCache, а s_mutex нерекурсивный — синхронный вызов под локом
+  // дал бы deadlock.
+  if (wxTheApp) {
+    for (auto &cb : toFail) {
+      auto cb_copy = cb;
+      wxTheApp->CallAfter([cb_copy]() { cb_copy(nullptr); });
+    }
+  } else {
+    for (auto &cb : toFail)
+      if (cb)
+        cb(nullptr);
+  }
+
+  if (!debounced)
+    s_last_clear_time = now;
 }
 
 void LogoCache::DumpUniqueKeys() {

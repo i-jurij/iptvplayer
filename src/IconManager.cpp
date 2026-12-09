@@ -48,27 +48,57 @@ std::mutex qMutex;
 std::condition_variable qCV;
 
 struct Task {
-  int priority; // 0 = highest
+  int priority;   // 0 = highest
+  uint64_t seq;   // FIFO-порядок внутри одного приоритета
+  bool isNetwork; // задача выполняет сетевой запрос (curl)
   std::function<void()> fn;
 };
 
+// Куча на векторе через push_heap/pop_heap: front() — «наибольший» по
+// компаратору. «Наибольшим» объявляем меньший приоритет и меньший seq:
+// первым выполняется high-priority, внутри приоритета — FIFO.
+// Извлечение через std::move(back()) — без копирования буферов до 2 МБ.
 struct TaskCmp {
   bool operator()(const Task &a, const Task &b) const {
-    return a.priority > b.priority; // min-heap
+    if (a.priority != b.priority)
+      return a.priority > b.priority;
+    return a.seq > b.seq;
   }
 };
 
-struct IconTask {
-  std::function<void()> fn;
-};
-
-std::queue<IconTask> taskQueue;
+std::vector<Task> taskQueue;
+std::atomic<uint64_t> s_taskSeq{0};
+std::atomic<int> s_activeCurl{0};
+size_t s_maxCurl = 1;
 std::vector<std::thread> s_workers;
 std::atomic<bool> s_stopWorkers{false};
 std::once_flag s_initFlag;
+
+//  Утилиты для retry-маркеров
+constexpr int RETRY_COOLDOWN_RETRYABLE = 30; // секунды (фиксированный)
+constexpr int RETRY_COOLDOWN_SERVER = 120;   // секунды (фиксированный)
+constexpr int RETRY_MAX_COUNT = 3;           // после 3 retry → permanent
+
+// Удаляет файл только если он существует. wxRemoveFile на несуществующем
+// файле даёт ENOENT и захламляет лог при каждой ошибке/успехе.
+void RemoveFileIfExists(const wxString &path) {
+  if (wxFileName::FileExists(path))
+    wxRemoveFile(path);
+}
+
+// Снять все маркеры канала. markerPath всегда заканчивается на ".marker"
+// (7 символов); base — база канала без расширения.
+// Вызывается при успешном декоде: маркеры перестают быть актуальны.
+void ClearChannelMarkers(const std::string &markerPath) {
+  const std::string base = markerPath.substr(0, markerPath.size() - 7);
+  RemoveFileIfExists(wxString::FromUTF8(base + ".marker"));
+  RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
+  RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+}
 } // namespace
 
-void IconManager::EnqueueTask(std::function<void()> fn) {
+void IconManager::EnqueueTask(std::function<void()> fn, int priority,
+                              bool isNetwork) {
   if (shuttingDown.load())
     return;
 
@@ -76,6 +106,7 @@ void IconManager::EnqueueTask(std::function<void()> fn) {
     unsigned hc = std::thread::hardware_concurrency();
     size_t numThreads =
         (hc == 0 ? 2u : std::max<unsigned>(2, std::min<unsigned>(hc, 8)));
+    s_maxCurl = std::max<size_t>(1, numThreads / 2);
     s_workers.reserve(numThreads);
     LOG_DEBUG("IconManager: starting thread pool with %zu workers", numThreads);
     for (size_t i = 0; i < numThreads; ++i) {
@@ -92,7 +123,10 @@ void IconManager::EnqueueTask(std::function<void()> fn) {
 
   {
     std::lock_guard<std::mutex> lock(qMutex);
-    taskQueue.push(IconTask{std::move(fn)});
+    taskQueue.push_back(Task{priority,
+                             s_taskSeq.fetch_add(1, std::memory_order_relaxed),
+                             isNetwork, std::move(fn)});
+    std::push_heap(taskQueue.begin(), taskQueue.end(), TaskCmp{});
   }
   qCV.notify_one();
 }
@@ -187,30 +221,38 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
       webpPath.substr(0, webpPath.size() - 5) + ".marker";
 
   EnqueueTask([=]() {
-    // ---------------------------------------------------------
-    // 0a) Retry-маркеры с cooldown (сеть / 5xx)
-    // ---------------------------------------------------------
-    if (IsErrorMarkerActive(webpPath, IconErrorType::Retryable)) {
-      SafeCallReady(cb, wxNullBitmap);
-      return;
-    }
-    if (IsErrorMarkerActive(webpPath, IconErrorType::ServerError)) {
-      SafeCallReady(cb, wxNullBitmap);
-      return;
-    }
+    // Файлы на диске — первичный факт; проверяем один раз, результат
+    // переиспользуется в секциях 1/2/3 (один stat на файл).
+    const bool hasSvg = wxFileName(wxString::FromUTF8(svgPath)).FileExists();
+    const bool hasPng = wxFileName(wxString::FromUTF8(pngPath)).FileExists();
+    const bool hasWebp = wxFileName(wxString::FromUTF8(webpPath)).FileExists();
 
-    // ---------------------------------------------------------
-    // 0b) Permanent маркер — как раньше
-    // ---------------------------------------------------------
-    {
-      wxFileName marker(wxString::FromUTF8(markerPath));
-      if (marker.FileExists()) {
+    // Маркеры срабатывают только когда файла нет: файл на диске —
+    // источник истины, его надо декодировать (при успехе снять маркеры,
+    // при неудаче — удалить файл и записать permanent).
+    if (!hasSvg && !hasPng && !hasWebp) {
+      if (IsErrorMarkerActive(webpPath, IconErrorType::Retryable)) {
         SafeCallReady(cb, wxNullBitmap);
-        // LOG_DEBUG(
-        //   "IconManager::LoadMasterFromDiskAsync marker exists p=%s c=%s",
-        // playlist.c_str(), channel.c_str());
-
         return;
+      }
+      if (IsErrorMarkerActive(webpPath, IconErrorType::ServerError)) {
+        SafeCallReady(cb, wxNullBitmap);
+        return;
+      }
+
+      // ---------------------------------------------------------
+      // 0b) Permanent маркер — как раньше
+      // ---------------------------------------------------------
+      {
+        wxFileName marker(wxString::FromUTF8(markerPath));
+        if (marker.FileExists()) {
+          SafeCallReady(cb, wxNullBitmap);
+          // LOG_DEBUG(
+          //   "IconManager::LoadMasterFromDiskAsync marker exists p=%s c=%s",
+          // playlist.c_str(), channel.c_str());
+
+          return;
+        }
       }
     }
 
@@ -218,21 +260,27 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
     // 1) SVG
     // ---------------------------------------------------------
     {
-      wxFileName fn(wxString::FromUTF8(svgPath));
-      if (fn.FileExists()) {
-        wxFFile f(fn.GetFullPath(), "rb");
+      if (hasSvg) {
+        wxFFile f(wxString::FromUTF8(svgPath), "rb");
         if (f.IsOpened()) {
           wxString svgText;
           f.ReadAll(&svgText);
 
           if (!svgText.empty() && svgText.StartsWith("<svg")) {
             RenderSvgAsync(std::string(svgText.ToUTF8()),
-                           [cb, markerPath, channel, playlist](wxBitmap bmp) {
+                           [cb, markerPath, svgPath, channel,
+                            playlist](wxBitmap bmp) {
                              if (!bmp.IsOk()) {
+                               // Битый файл: удалить + permanent-маркер —
+                               // следующий запрос вернёт null без декода.
+                               RemoveFileIfExists(
+                                   wxString::FromUTF8(svgPath));
                                wxFFile m(wxString::FromUTF8(markerPath), "wb");
                                SafeCallReady(cb, wxNullBitmap);
                                return;
                              }
+                             // Успех → маркеры канала больше не актуальны
+                             ClearChannelMarkers(markerPath);
                              SafeCallReady(cb, bmp);
                              // LOG_DEBUG("IconManager::LoadMasterFromDiskAsync
                              // "
@@ -249,12 +297,11 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
     // 2) PNG
     // ---------------------------------------------------------
     {
-      wxFileName fn(wxString::FromUTF8(pngPath));
-      if (fn.FileExists()) {
+      if (hasPng) {
 
         std::vector<unsigned char> data;
         {
-          wxFFile f(fn.GetFullPath(), "rb");
+          wxFFile f(wxString::FromUTF8(pngPath), "rb");
           if (f.IsOpened()) {
             // LOG_DEBUG("IconManager::LoadMasterFromDiskAsync reading PNG p=%s
             // "
@@ -274,12 +321,18 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
           // playlist.c_str(), channel.c_str());
 
           DecodePngAsync(data,
-                         [cb, markerPath, channel, playlist](wxBitmap bmp) {
+                         [cb, markerPath, pngPath, channel,
+                          playlist](wxBitmap bmp) {
                            if (!bmp.IsOk()) {
+                             // Битый файл: удалить + permanent-маркер —
+                             // следующий запрос вернёт null без декода.
+                             RemoveFileIfExists(wxString::FromUTF8(pngPath));
                              wxFFile m(wxString::FromUTF8(markerPath), "wb");
                              SafeCallReady(cb, wxNullBitmap);
                              return;
                            }
+                           // Успех → маркеры канала больше не актуальны
+                           ClearChannelMarkers(markerPath);
                            SafeCallReady(cb, bmp);
 
                            // LOG_DEBUG("IconManager::PNG_Decode done p=%s c=%s
@@ -297,12 +350,11 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
     // 3) WebP
     // ---------------------------------------------------------
     {
-      wxFileName fn(wxString::FromUTF8(webpPath));
-      if (fn.FileExists()) {
+      if (hasWebp) {
 
         std::vector<unsigned char> data;
         {
-          wxFFile f(fn.GetFullPath(), "rb");
+          wxFFile f(wxString::FromUTF8(webpPath), "rb");
           if (f.IsOpened()) {
             size_t size = f.Length();
             data.resize(size);
@@ -311,12 +363,17 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         }
 
         if (!data.empty()) {
-          DecodeWebpAsync(data, [cb, markerPath](wxBitmap bmp) {
+          DecodeWebpAsync(data, [cb, markerPath, webpPath](wxBitmap bmp) {
             if (!bmp.IsOk()) {
+              // Битый файл: удалить + permanent-маркер —
+              // следующий запрос вернёт null без декода.
+              RemoveFileIfExists(wxString::FromUTF8(webpPath));
               wxFFile m(wxString::FromUTF8(markerPath), "wb");
               SafeCallReady(cb, wxNullBitmap);
               return;
             }
+            // Успех → маркеры канала больше не актуальны
+            ClearChannelMarkers(markerPath);
             SafeCallReady(cb, bmp);
           });
           return;
@@ -464,8 +521,14 @@ void IconManager::ProcessDownloadedIconAsync(
             f.Write(pngBuf.data(), pngBuf.size());
         }
 
-        wxBitmap bmp(img);
-        SafeCallReady(cb, bmp);
+        if (wxTheApp) {
+          wxTheApp->CallAfter([cb, img = std::move(img)]() {
+            wxBitmap bmp(img);
+            SafeCallReady(cb, bmp);
+          });
+        } else {
+          SafeCallReady(cb, wxNullBitmap);
+        }
         return;
       }
     }
@@ -479,19 +542,6 @@ void IconManager::ProcessDownloadedIconAsync(
 // ============================================================================
 //  Утилиты для retry-маркеров
 // ============================================================================
-
-namespace {
-constexpr int RETRY_COOLDOWN_RETRYABLE = 30;  // секунды (фиксированный)
-constexpr int RETRY_COOLDOWN_SERVER    = 120; // секунды (фиксированный)
-constexpr int RETRY_MAX_COUNT          = 3;   // после 3 retry → permanent
-
-// Удаляет файл только если он существует. wxRemoveFile на несуществующем
-// файле даёт ENOENT и захламляет лог при каждой ошибке/успехе.
-void RemoveFileIfExists(const wxString &path) {
-  if (wxFileName::FileExists(path))
-    wxRemoveFile(path);
-}
-} // namespace
 
 int IconManager::ReadRetryCount(const std::string &pathMarker) {
   wxFileName fn(wxString::FromUTF8(pathMarker));
@@ -546,8 +596,10 @@ bool IconManager::IsErrorMarkerActive(const std::string &pathWebP,
       cooldown = RETRY_COOLDOWN_SERVER;
       break;
     case IconErrorType::Permanent:
-      // Permanent marker — всегда активен
-      return true;
+      // Permanent проверяется напрямую через wxFileName::FileExists
+      // в вызывающем коде; эта функция — только для retry-маркеров
+      // с cooldown. Возврат true здесь — ловушка для будущих вызовов.
+      return false;
   }
 
   std::string markerPath =
@@ -697,55 +749,57 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
   const std::string markerPath =
       basePath.substr(0, basePath.size() - 5) + ".marker";
 
-  EnqueueTask([playlist, channel, url, cb, basePath, markerPath]() {
-    // --- 1. Проверяем permanent маркер ---
-    {
-      wxFileName marker(wxString::FromUTF8(markerPath));
-      if (marker.FileExists()) {
-        SafeCallReady(cb, wxNullBitmap);
-        return;
-      }
-    }
-
-    // --- 1a. Проверить retry-маркеры (cooldown) ---
-    if (IsErrorMarkerActive(basePath, IconErrorType::Retryable)) {
-      SafeCallReady(cb, wxNullBitmap);
-      return;
-    }
-    if (IsErrorMarkerActive(basePath, IconErrorType::ServerError)) {
-      SafeCallReady(cb, wxNullBitmap);
-      return;
-    }
-
-    // --- 2. Скачиваем ---
-    std::vector<unsigned char> buffer;
-    auto [ok, errorType] = DownloadIconToBuffer(url, buffer);
-    if (!ok) {
-      SaveErrorMarkerAsync(basePath, errorType, cb);
-      return;
-    }
-
-    // --- 3. Обрабатываем скачанное ---
-    ProcessDownloadedIconAsync(
-        buffer, basePath, [cb, markerPath](wxBitmap bmp) {
-          if (!bmp.IsOk()) {
-            // декодирование не удалось → создаём маркер
-            wxFFile m(wxString::FromUTF8(markerPath), "wb");
+  EnqueueTask(
+      [playlist, channel, url, cb, basePath, markerPath]() {
+        // --- 1. Проверяем permanent маркер ---
+        {
+          wxFileName marker(wxString::FromUTF8(markerPath));
+          if (marker.FileExists()) {
             SafeCallReady(cb, wxNullBitmap);
             return;
           }
+        }
 
-          // Успех → чистим retry-маркеры: счётчик должен начинаться
-          // с нуля при следующей сетевой ошибке. Арифметика: markerPath
-          // заканчивается на ".marker" (7 символов) — base = путь без него.
-          const std::string base =
-              markerPath.substr(0, markerPath.size() - 7);
-          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
-          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+        // --- 1a. Проверить retry-маркеры (cooldown) ---
+        if (IsErrorMarkerActive(basePath, IconErrorType::Retryable)) {
+          SafeCallReady(cb, wxNullBitmap);
+          return;
+        }
+        if (IsErrorMarkerActive(basePath, IconErrorType::ServerError)) {
+          SafeCallReady(cb, wxNullBitmap);
+          return;
+        }
 
-          SafeCallReady(cb, bmp);
-        });
-  });
+        // --- 2. Скачиваем ---
+        std::vector<unsigned char> buffer;
+        auto [ok, errorType] = DownloadIconToBuffer(url, buffer);
+        if (!ok) {
+          SaveErrorMarkerAsync(basePath, errorType, cb);
+          return;
+        }
+
+        // --- 3. Обрабатываем скачанное ---
+        ProcessDownloadedIconAsync(
+            buffer, basePath, [cb, markerPath](wxBitmap bmp) {
+              if (!bmp.IsOk()) {
+                // декодирование не удалось → создаём маркер
+                wxFFile m(wxString::FromUTF8(markerPath), "wb");
+                SafeCallReady(cb, wxNullBitmap);
+                return;
+              }
+
+              // Успех → чистим retry-маркеры: счётчик должен начинаться
+              // с нуля при следующей сетевой ошибке. Арифметика: markerPath
+              // заканчивается на ".marker" (7 символов) — base = путь без него.
+              const std::string base =
+                  markerPath.substr(0, markerPath.size() - 7);
+              RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
+              RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+
+              SafeCallReady(cb, bmp);
+            });
+      },
+      1, true); // сеть: низкий приоритет + лимит параллельных curl
 }
 
 std::pair<bool, IconErrorType> IconManager::DownloadIconToBuffer(
@@ -898,21 +952,26 @@ void IconManager::ClearMemory() {
     LOG_DEBUG("IconManager::ClearMemory: clearing task queue");
     {
         std::lock_guard<std::mutex> lock(qMutex);
-        while (!taskQueue.empty()) taskQueue.pop();
+        taskQueue.clear();
     }
     qCV.notify_all();
 }
 
 void IconManager::WorkerLoop() {
   while (true) {
-    IconTask job;
+    Task job;
     {
       std::unique_lock<std::mutex> lock(qMutex);
 
-      // Ждём: есть задачи И не пауза И не остановка
+      // Ждём: есть задачи И не пауза И не остановка.
+      // Сетевые задачи дополнительно ждут свободного слота curl:
+      // curl-попытки не должны занимать все воркеры, пока в очереди
+      // есть дисковые декоды с приоритетом 0.
       qCV.wait(lock, [] {
         return s_stopWorkers.load() || shuttingDown.load() ||
-               (!paused.load() && !taskQueue.empty());
+               (!paused.load() && !taskQueue.empty() &&
+                (!taskQueue.front().isNetwork ||
+                 s_activeCurl.load() < static_cast<int>(s_maxCurl)));
       });
 
       // Если остановка и очередь пуста — выходим
@@ -925,8 +984,14 @@ void IconManager::WorkerLoop() {
         continue;
       }
 
-      job = std::move(taskQueue.front());
-      taskQueue.pop();
+      std::pop_heap(taskQueue.begin(), taskQueue.end(), TaskCmp{});
+      job = std::move(taskQueue.back());
+      taskQueue.pop_back();
+
+      // Слот curl занимаем под тем же локом: предикат уже проверил
+      // activeCurl < maxCurl под ним же — гонки нет, перебор исключён.
+      if (job.isNetwork)
+        s_activeCurl.fetch_add(1, std::memory_order_relaxed);
     }
 
     try {
@@ -934,6 +999,14 @@ void IconManager::WorkerLoop() {
         job.fn();
     } catch (...) {
       // Игнорируем ошибки в задачах
+    }
+
+    if (job.isNetwork) {
+      {
+        std::lock_guard<std::mutex> lock(qMutex);
+        s_activeCurl.fetch_sub(1, std::memory_order_relaxed);
+      }
+      qCV.notify_all(); // будим воркеров, ждущих на лимите curl
     }
   }
 }

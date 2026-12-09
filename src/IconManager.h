@@ -146,7 +146,8 @@ private:
   // ------------------------------------------------------------------------
   //  ВНУТРЕННЯЯ ИНФРАСТРУКТУРА
   // ------------------------------------------------------------------------
-  static void EnqueueTask(std::function<void()> fn);
+  static void EnqueueTask(std::function<void()> fn, int priority = 0,
+                          bool isNetwork = false);
   static void ProcessQueue();
   static void SafeCallReady(IconCallback cb, const wxBitmap &bmp);
 
