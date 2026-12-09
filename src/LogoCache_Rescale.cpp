@@ -80,11 +80,39 @@ static void EnsureRescalePoolInitialized() {
   });
 }
 
-// --- RescaleAsync ---
+// Разобрать pending по ключу: разослать всем колбэкам nullptr, стереть запись.
+// Безопасно звать из worker-потоков: CallAfter потокобезопасен.
+// При отсутствии wxTheApp (тесты / ранний старт) колбэки вызываются
+// синхронно — консистентно с ClearScaled/ClearAll, никто не теряется.
+void LogoCache::FailScaledPending(const std::string &sk) {
+  std::vector<LogoCallback> cbs;
+  {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    auto it = s_scaledPending.find(sk);
+    if (it == s_scaledPending.end())
+      return;
+    cbs = std::move(it->second.callbacks);
+    s_scaledPending.erase(it);
+  }
+  if (!wxTheApp) {
+    for (auto &cb : cbs)
+      if (cb)
+        cb(nullptr);
+    return;
+  }
+  for (auto &cb : cbs) {
+    if (!cb)
+      continue;
+    auto cb_copy = cb;
+    wxTheApp->CallAfter([cb_copy]() { cb_copy(nullptr); });
+  }
+}
+
 void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
                              const std::string &c, int w, int h, int scale100,
                              double scaleFactor, LogoCallback cb) {
   PROFILE_SCOPE("LogoCache::RescaleAsync");
+  // Ранний выход: cb ЕЩЁ НЕ в pending — прямой вызов корректен.
   if (w <= 0 || h <= 0 || !master || !master->IsOk() ||
       s_paused.load(std::memory_order_relaxed)) {
     if (cb) {
@@ -110,6 +138,7 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
     if (itCache != s_scaledIndex.end()) {
       auto sp = itCache->second.lock();
       if (sp && sp->IsOk()) {
+        // Cache hit: cb ещё не в pending — прямой вызов корректен.
         if (cb) {
           if (wxTheApp) {
             auto cb_copy = cb;
@@ -131,6 +160,8 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
       s_scaledPending[sk].isLoading = true;
       needRescale = true;
     }
+    // ВАЖНО: cb попадает в pending ЗДЕСЬ. С этого момента все ошибочные
+    // ветки должны звать ТОЛЬКО FailScaledPending(sk) — он покроет и cb.
     if (cb) {
       auto &ops = s_scaledPending[sk];
       if (ops.callbacks.size() >= MAX_PENDING_PER_KEY) {
@@ -149,165 +180,180 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
     return;
   }
 
-  LogoBitmapPtr masterCopy = master;
+  // ConvertToImage() только на UI-потоке: wxBitmap не потокобезопасен
+  // (wxThread docs: "wxBitmap ... explicitly not safe at all in secondary
+  // threads"). В пул уходит готовый wxImage — там только пиксельная математика.
+  wxImage img = master->ConvertToImage();
+  if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
+    // Невалидный мастер (в т.ч. логотипы-заглушки 1x1): разбираем pending.
+    // Прямой cb(nullptr) ЗАПРЕЩЁН — cb уже в pending, FailScaledPending
+    // вызовет его тоже. Двойной вызов ломал бы m_activeLoads в CardsBase
+    // и вызывал бы бессмысленные ретраи в BaseChannelList.
+    FailScaledPending(sk);
+    return;
+  }
+
   EnsureRescalePoolInitialized();
 
-  s_rescalePool->Enqueue([masterCopy, p, c, w, h, scale100, scaleFactor, cb]() {
-    wxImage img = masterCopy->ConvertToImage();
-    if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
-      if (cb) {
-        if (wxTheApp) {
-          auto cb_copy = cb;
-          wxTheApp->CallAfter([cb_copy]() { cb_copy(nullptr); });
-        } else {
-          cb(nullptr);
-        }
-      }
-      return;
-    }
-
-    if (img.HasAlpha()) {
-      int iw = img.GetWidth(), ih = img.GetHeight();
-      int minX = iw, minY = ih, maxX = -1, maxY = -1;
-      const unsigned char *alpha = img.GetAlpha();
-      for (int y = 0; y < ih; y++) {
-        for (int x = 0; x < iw; x++) {
-          if (alpha[y * iw + x] > 0) {
-            minX = std::min(minX, x);
-            minY = std::min(minY, y);
-            maxX = std::max(maxX, x);
-            maxY = std::max(maxY, y);
+  // Захват: p, c, cb не нужны (ключи mk/sk посчитаны, ошибки — через
+  // FailScaledPending, успех — через pending). img — move, без копии.
+  s_rescalePool->Enqueue([img = std::move(img), w, h, sk, mk,
+                          scaleFactor]() mutable {
+    // Exception-safety: bad_alloc из Rescale/GetSubImage не должен
+    // оставить s_scaledPending[sk].isLoading = true навсегда.
+    try {
+      if (img.HasAlpha()) {
+        int iw = img.GetWidth(), ih = img.GetHeight();
+        int minX = iw, minY = ih, maxX = -1, maxY = -1;
+        const unsigned char *alpha = img.GetAlpha();
+        for (int y = 0; y < ih; y++) {
+          for (int x = 0; x < iw; x++) {
+            if (alpha[y * iw + x] > 0) {
+              minX = std::min(minX, x);
+              minY = std::min(minY, y);
+              maxX = std::max(maxX, x);
+              maxY = std::max(maxY, y);
+            }
           }
         }
-      }
-      if (maxX < minX || maxY < minY)
-        return;
-      img =
-          img.GetSubImage(wxRect(minX, minY, maxX - minX + 1, maxY - minY + 1));
-    }
-
-    int origW = img.GetWidth(), origH = img.GetHeight();
-    double scale = std::min((double)w / origW, (double)h / origH);
-    int newW = std::max(1, (int)(origW * scale));
-    int newH = std::max(1, (int)(origH * scale));
-    img.Rescale(newW, newH, wxIMAGE_QUALITY_HIGH);
-
-    auto cb_copy = cb;
-    auto mk_l = LogoCache::MakeMasterKey(p, c);
-    auto sk_l = LogoCache::MakeScaledKey(p, c, w, h, scale100);
-    if (!wxTheApp) {
-      if (cb_copy)
-        cb_copy(nullptr);
-      return;
-    }
-    wxTheApp->CallAfter([img = std::move(img), newW, newH, w, h, cb_copy, mk_l,
-                         sk_l, scaleFactor]() {
-      if (w <= 0 || h <= 0) {
-        if (cb_copy)
-          cb_copy(nullptr);
-        return;
+        if (maxX < minX || maxY < minY) {
+          // Полностью прозрачное изображение — свойство файла, ретрай
+          // бессмысленен. FailScaledPending покрывает cb.
+          FailScaledPending(sk);
+          return;
+        }
+        img = img.GetSubImage(
+            wxRect(minX, minY, maxX - minX + 1, maxY - minY + 1));
       }
 
-      wxBitmap finalBmp(w, h);
-      {
-        wxMemoryDC dc(finalBmp);
-        dc.SetBackground(wxBrush(GetDefaultCardBgColor()));
-        dc.Clear();
+      int origW = img.GetWidth(), origH = img.GetHeight();
+      double scale = std::min((double)w / origW, (double)h / origH);
+      int newW = std::max(1, (int)(origW * scale));
+      int newH = std::max(1, (int)(origH * scale));
+      img.Rescale(newW, newH, wxIMAGE_QUALITY_HIGH);
 
-        int x = (w - newW) / 2, y = (h - newH) / 2;
+      if (!wxTheApp) {
+        // FailScaledPending синхронно вызовет все колбэки.
+        FailScaledPending(sk);
+        return;
+      }
+      wxTheApp->CallAfter([img = std::move(img), newW, newH, w, h, mk, sk,
+                           scaleFactor]() {
+        if (w <= 0 || h <= 0) {
+          FailScaledPending(sk);
+          return;
+        }
 
-        bool dim = false;
+        wxBitmap finalBmp(w, h);
         {
-          long sum = 0;
-          int cnt = newW * newH;
-          const unsigned char *rgb = img.GetData();
-          for (int i = 0; i < cnt; i++) {
-            int r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
-            sum += (r * 299 + g * 587 + b * 114) / 1000;
+          wxMemoryDC dc(finalBmp);
+          dc.SetBackground(wxBrush(GetDefaultCardBgColor()));
+          dc.Clear();
+
+          int x = (w - newW) / 2, y = (h - newH) / 2;
+
+          bool dim = false;
+          {
+            long sum = 0;
+            int cnt = newW * newH;
+            const unsigned char *rgb = img.GetData();
+            for (int i = 0; i < cnt; i++) {
+              int r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
+              sum += (r * 299 + g * 587 + b * 114) / 1000;
+            }
+            dim = (sum / cnt < 80);
           }
-          dim = (sum / cnt < 80);
+
+          if (dim) {
+            wxImage outline(newW, newH);
+            outline.SetRGB(wxRect(0, 0, newW, newH), 255, 255, 255);
+            outline.InitAlpha();
+            const unsigned char *alpha =
+                img.HasAlpha() ? img.GetAlpha() : nullptr;
+            unsigned char *oa = outline.GetAlpha();
+            for (int i = 0; i < newW * newH; i++) {
+              oa[i] = alpha ? (unsigned char)(alpha[i] * 0.35) : 90;
+            }
+            dc.DrawBitmap(wxBitmap(outline), x + 1, y + 1, true);
+          }
+
+          dc.DrawBitmap(wxBitmap(img), x, y, true);
+          dc.SelectObject(wxNullBitmap);
         }
 
-        if (dim) {
-          wxImage outline(newW, newH);
-          outline.SetRGB(wxRect(0, 0, newW, newH), 255, 255, 255);
-          outline.InitAlpha();
-          const unsigned char *alpha =
-              img.HasAlpha() ? img.GetAlpha() : nullptr;
-          unsigned char *oa = outline.GetAlpha();
-          for (int i = 0; i < newW * newH; i++) {
-            oa[i] = alpha ? (unsigned char)(alpha[i] * 0.35) : 90;
-          }
-          dc.DrawBitmap(wxBitmap(outline), x + 1, y + 1, true);
+        // Помечаем битмап как физический с данным scale factor:
+        // DrawBitmap отрисует его как (w/scaleFactor) × (h/scaleFactor) DIP.
+        finalBmp.SetScaleFactor(scaleFactor);
+
+        if (!finalBmp.IsOk()) {
+          FailScaledPending(sk);
+          return;
         }
 
-        dc.DrawBitmap(wxBitmap(img), x, y, true);
-        dc.SelectObject(wxNullBitmap);
-      }
+        LogoBitmapPtr bmpPtr = std::make_shared<wxBitmap>(std::move(finalBmp));
 
-      // Помечаем битмап как физический с данным scale factor:
-      // DrawBitmap отрисует его как (w/scaleFactor) × (h/scaleFactor) DIP.
-      finalBmp.SetScaleFactor(scaleFactor);
+        {
+          std::lock_guard<std::mutex> lock(s_mutex);
+          LogoEntry *entry = Cache().Get(mk); // touch (MRU)
+          if (!entry) {
+            // Мастер уже вытеснен — фейлим pending.
+            // FailScaledPending здесь НЕЛЬЗЯ: он берёт s_mutex,
+            // а мы уже под ним. Инлайним разбор под локом.
+            auto pendingIt = s_scaledPending.find(sk);
+            if (pendingIt != s_scaledPending.end()) {
+              for (auto &pcb : pendingIt->second.callbacks) {
+                if (pcb) {
+                  auto cb_copy2 = pcb;
+                  wxTheApp->CallAfter([cb_copy2]() { cb_copy2(nullptr); });
+                }
+              }
+              s_scaledPending.erase(pendingIt);
+            }
+            return;
+          }
 
-      if (!finalBmp.IsOk()) {
-        if (cb_copy)
-          cb_copy(nullptr);
-        return;
-      }
+          entry->scaled[sk] = bmpPtr;
+          auto now = std::chrono::steady_clock::now();
+          entry->scaledLastAccess[sk] = now;
+          entry->lastAccess = now;
+          s_scaledIndex[sk] = bmpPtr;
+          s_scaledToMaster[sk] = mk;
 
-      LogoBitmapPtr bmpPtr = std::make_shared<wxBitmap>(std::move(finalBmp));
-
-      {
-        std::lock_guard<std::mutex> lock(s_mutex);
-        LogoEntry *entry = Cache().Get(mk_l); // touch (MRU)
-        if (!entry) {
-          // Мастер уже вытеснен — фейлим pending
-          auto pendingIt = s_scaledPending.find(sk_l);
+          auto pendingIt = s_scaledPending.find(sk);
           if (pendingIt != s_scaledPending.end()) {
             for (auto &pcb : pendingIt->second.callbacks) {
               if (pcb) {
                 auto cb_copy2 = pcb;
-                wxTheApp->CallAfter([cb_copy2]() { cb_copy2(nullptr); });
+                auto bmp_copy = bmpPtr;
+                wxTheApp->CallAfter(
+                    [cb_copy2, bmp_copy]() { cb_copy2(bmp_copy); });
               }
             }
             s_scaledPending.erase(pendingIt);
           }
-          return;
         }
 
-        entry->scaled[sk_l] = bmpPtr;
-        auto now = std::chrono::steady_clock::now();
-        entry->scaledLastAccess[sk_l] = now;
-        entry->lastAccess = now;
-        s_scaledIndex[sk_l] = bmpPtr;
-        s_scaledToMaster[sk_l] = mk_l;
+        MaybeAdjustLimits();
+        EnforceLimits();
 
-        auto pendingIt = s_scaledPending.find(sk_l);
-        if (pendingIt != s_scaledPending.end()) {
-          for (auto &pcb : pendingIt->second.callbacks) {
-            if (pcb) {
-              auto cb_copy2 = pcb;
-              auto bmp_copy = bmpPtr;
-              wxTheApp->CallAfter(
-                  [cb_copy2, bmp_copy]() { cb_copy2(bmp_copy); });
-            }
-          }
-          s_scaledPending.erase(pendingIt);
+        // s_onScaledReady: без внешней проверки без лока (UB).
+        // Внутренняя проверка под s_mutex корректна — если колбэк
+        // сброшен, ничего не делаем.
+        {
+          std::string sk_copy = sk;
+          wxTheApp->CallAfter([sk_copy]() {
+            std::lock_guard<std::mutex> lk(s_mutex);
+            if (LogoCache::s_onScaledReady)
+              LogoCache::s_onScaledReady(sk_copy);
+          });
         }
-      }
-
-      MaybeAdjustLimits();
-      EnforceLimits();
-
-      if (LogoCache::s_onScaledReady) {
-        std::string sk_copy = sk_l;
-        wxTheApp->CallAfter([sk_copy]() {
-          std::lock_guard<std::mutex> lk(s_mutex);
-          if (LogoCache::s_onScaledReady)
-            LogoCache::s_onScaledReady(sk_copy);
-        });
-      }
-    });
+      });
+    } catch (...) {
+      // Любое исключение (bad_alloc из Rescale/GetSubImage, сбой
+      // CallAfter-очереди) — pending должен быть разобран, иначе
+      // isLoading=true навсегда.
+      FailScaledPending(sk);
+    }
   });
 }
 

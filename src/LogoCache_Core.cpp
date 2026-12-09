@@ -208,7 +208,7 @@ void LogoCache::ClearScaledRemoveSizes(
       s_scaledPending.erase(pendingIt);
     }
   }
-  // NOTE: мастера и их LRU-позиции НЕ затрагиваются (fix by I11 11.1).
+  // NOTE: мастера и их LRU-позиции НЕ затрагиваются.
 }
 
 void LogoCache::DropMaster(const std::string &p, const std::string &c) {
@@ -263,13 +263,13 @@ wxBitmap LogoCache::GetCachedBitmap(const std::string &key) {
   return p ? *p : wxNullBitmap;
 }
 
-// NOTE: активируется в 11.2 (см. MaybeAdjustLimits).
+// Очень простая очистка старых записей в кеше на основе MaybeAdjustLimits
 void LogoCache::CleanupOldEntries() {
   using namespace std::chrono;
   auto now = steady_clock::now();
 
-  const auto MASTER_TIMEOUT = seconds(120);
-  const auto SCALED_TIMEOUT = seconds(60);
+  const auto MASTER_TIMEOUT = seconds(600);
+  const auto SCALED_TIMEOUT = seconds(300);
 
   std::lock_guard<std::mutex> lock(s_mutex);
 

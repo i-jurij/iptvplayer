@@ -92,6 +92,11 @@ public:
   // Адаптивная подстройка лимитов по памяти
   static void AdjustLimitsForMemory();
 
+  // Разобрать s_scaledPending[sk]: разослать всем накопленным колбэкам
+  // nullptr и стереть запись. Вызывается из ВСЕХ ошибочных веток
+  // RescaleAsync — иначе ключ навсегда остаётся isLoading=true.
+  static void FailScaledPending(const std::string &sk);
+
   // Time-based hygiene: чистит просроченные scaled и masters-сироты.
   // Вызывается из MaybeAdjustLimits раз в 30с (rate-limited).
   static void CleanupOldEntries();
