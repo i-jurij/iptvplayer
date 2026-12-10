@@ -42,7 +42,6 @@ public:
   void ResumeLogoLoading();
 
   void AddPendingKeys(const std::vector<std::string> &keys);
-  void OnLazyLoad(wxTimerEvent &evt);
 
   void EnqueueRowLoad(size_t row, bool highPriority);
   struct InflightGuard {
@@ -85,8 +84,7 @@ protected:
 
   ChannelDataModel *m_model;
   std::string m_playlistName;
-
-  wxTimer m_lazyLoadTimer;
+  
   wxTimer m_pendingWatchdogTimer;
 
   wxBitmap m_favIconFilled;

@@ -11,7 +11,6 @@
 
 void CardsBase::RequestLogo(size_t index) {
   PROFILE_SCOPE("CardsBase::RequestLogo");
-  LOG_DEBUG("[DIAG] CB::RequestLogo idx=%zu", index);
 
   if (auto *mf = GetMainFrame();
       mf && mf->m_gridState != ChannelsViewState::Ready)
@@ -46,8 +45,6 @@ void CardsBase::RequestLogo(size_t index) {
     return;
 
   // Дедуп: ключ уже в полёте (RequestLogo или ProcessLogoQueue).
-  LOG_DEBUG("[DIAG] CB::RequestLogo check key=%s pending=%d", key.c_str(),
-            (int)m_pendingLogoKeys.count(key));
   if (m_pendingLogoKeys.count(key))
     return;
 
@@ -68,9 +65,6 @@ void CardsBase::RequestLogo(size_t index) {
   m_activeLoads++;
   m_lastLoadStart = wxGetUTCTimeMillis();
 
-  LOG_DEBUG("[DIAG] CB::RequestLogo START idx=%zu active=%d par=%d url=%s",
-            index, m_activeLoads, m_dynamicParallel, url.c_str());
-
   LogoCache::GetLogoAsync(
       chCopy.getPlaylistName(), chCopy.getName(), url, physW, physH,
       /*dpiY=*/0,
@@ -85,13 +79,8 @@ void CardsBase::RequestLogo(size_t index) {
 
         wxTheApp->CallAfter([this, idx_copy, ver_copy, cacheVer_copy, key_copy,
                              bmp_copy, ch_copy]() {
-          LOG_DEBUG("[DIAG] CB::RequestLogo DONE idx=%zu bmp=%d active=%d",
-                    idx_copy, (bmp_copy && bmp_copy->IsOk()) ? 1 : 0,
-                    m_activeLoads);
           // Снимаем ключ ПЕРВОЙ строкой — до всех проверок версий.
-          // Иначе при смене версий ключ залипнет навсегда.
           m_pendingLogoKeys.erase(key_copy);
-
           if (m_activeLoads > 0)
             m_activeLoads--;
 
@@ -138,8 +127,6 @@ void CardsBase::ProcessLogoQueue(wxTimerEvent &) { ProcessLogoQueueImpl(); }
 
 void CardsBase::ProcessLogoQueueImpl() {
   PROFILE_SCOPE("CardsBase::ProcessLogoQueue");
-  LOG_DEBUG("[DIAG] CB::ProcessLogoQueueImpl start queue=%zu active=%d par=%d",
-            m_logoQueuePQ.size(), m_activeLoads, m_dynamicParallel);
 
   if (auto *mf = GetMainFrame();
       mf && mf->m_gridState != ChannelsViewState::Ready)
@@ -261,7 +248,6 @@ void CardsBase::ProcessLogoQueueImpl() {
 
     const uint64_t cacheVer = m_cacheVersion.load(std::memory_order_relaxed);
 
-    LOG_DEBUG("[DIAG] CB::Impl insert key=%s", key.c_str());
     m_pendingLogoKeys.insert(key);
     m_activeLoads++;
     m_lastLoadStart = wxGetUTCTimeMillis();
@@ -317,9 +303,6 @@ void CardsBase::ProcessLogoQueueImpl() {
         cs);
   }
 
-  LOG_DEBUG("[DIAG] CB::ProcessLogoQueueImpl done launched=%d queue=%zu active=%d",
-            iter, m_logoQueuePQ.size(), m_activeLoads);
-
   // Следующий тик: если очередь не пуста — ждём timer; если пуста — стоп.
   if (m_logoQueuePQ.empty() && m_logoTimer.IsRunning())
     m_logoTimer.Stop();
@@ -345,6 +328,9 @@ void CardsBase::EnqueueLogoPriority(size_t index, int priority) {
 
 void CardsBase::WarmUpFavorites() {
   PROFILE_SCOPE("CardsBase::WarmUpFavorites");
+
+  if (!IsShownOnScreen())
+    return;
 
   auto *mf = GetMainFrame();
   if (!mf || !mf->AreLogosEnabled())
@@ -409,7 +395,9 @@ void CardsBase::WarmUpFavorites() {
 
 void CardsBase::WarmUpTiles() {
   PROFILE_SCOPE("CardsBase::WarmUpTiles");
-  LOG_DEBUG("[DIAG] CB::WarmUpTiles start channels=%zu", m_channels.size());
+
+  if (!IsShownOnScreen())
+    return;
 
   wxLongLong now = wxGetUTCTimeMillis();
   if (now < m_skipWarmupUntil)
@@ -488,14 +476,12 @@ void CardsBase::WarmUpTiles() {
     }
   }
 
-  LOG_DEBUG("[DIAG] CB::WarmUpTiles done queue=%zu", m_logoQueuePQ.size());
-
   if (!m_logoTimer.IsRunning() && !m_logoQueuePQ.empty()) {
     m_logoTimer.StartOnce(1);
   }
 }
 
-void CardsBase::ClearAllCaches(bool clearLRU, bool clearTextLayout) {
+void CardsBase::ClearAllCaches(bool clearTextLayout) {
   IncrementCacheVersion();
 
   {
@@ -505,13 +491,14 @@ void CardsBase::ClearAllCaches(bool clearLRU, bool clearTextLayout) {
       m_textCache.Clear();
     }
 
-    // LruCache.Clear covers storage + LRU state; clearLRU is kept for API
-    // compatibility but has no additional effect.
-    (void)clearLRU;
+    // LruCache имеет только полный Clear() (storage + LRU-позиции).
+    // ClearAllCaches всегда чистит tile-кэш полностью — это осознанная
+    // полная очистка для SetChannelsBase / Teardown / ApplyLogosState.
     m_tileCache.Clear();
 
     m_scaledKeyToIndices.clear();
     m_dirtyCards.clear();
+
     m_pendingLogoKeys.clear();
   }
 

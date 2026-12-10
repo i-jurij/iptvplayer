@@ -356,7 +356,7 @@ void MainFrame::ApplyFavoritesFiltersAndSort() {
 
   // --- CLEAR CACHES (same as channels) ---
   if (m_favCards)
-    m_favCards->ClearAllCaches(true, true);
+    m_favCards->ClearAllCaches(true);
 
   if (m_favList)
     m_favList->PauseLogoLoading();

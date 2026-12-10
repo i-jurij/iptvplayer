@@ -348,8 +348,7 @@ void MainFrame::TeardownGridResources() {
     IconManager::PauseLoading();
     LogoCache::ClearScaled();
 
-    m_channelCards->ClearAllCaches(/*clearLRU=*/true,
-                                   /*clearTextLayout=*/false);
+    m_channelCards->ClearAllCaches(/*clearTextLayout=*/false);
   }
 }
 

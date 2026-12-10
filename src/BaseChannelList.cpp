@@ -29,7 +29,12 @@ using namespace std::chrono_literals;
 // Configurable constants
 static constexpr uint64_t kPendingStalledMs = 1500;
 static constexpr int kPendingWatchdogIntervalMs = 700;
-static constexpr uint64_t kLargeJumpMinThreshold = 200;
+// Порог большого прыжка в экранах и минимальный пол в строках: прыжок
+// дальше этого чистит очередь — промежуточные строки не нужны. Порог в
+// единицах экрана. Пол защищает от чистки на каждом
+// шаге при дегенеративно мелкой видимой зоне.
+static constexpr size_t kLargeJumpScreens = 2;
+static constexpr size_t kLargeJumpMinRows = 30;
 
 // ---------------------------------------------------------------------------
 // Logging control
@@ -133,7 +138,7 @@ static std::string ExtractHostSimple(const std::string &url) {
 BaseChannelList::BaseChannelList(wxWindow *parent, wxWindowID id)
     : wxDataViewCtrl(parent, id, wxDefaultPosition, wxDefaultSize,
                      wxDV_ROW_LINES | wxDV_VERT_RULES | wxDV_MULTIPLE),
-      m_closing(false), m_model(new ChannelDataModel()), m_lazyLoadTimer(this),
+      m_closing(false), m_model(new ChannelDataModel()),
       m_pendingWatchdogTimer(this) {
 
   AssociateModel(m_model);
@@ -157,9 +162,6 @@ BaseChannelList::BaseChannelList(wxWindow *parent, wxWindowID id)
   m_favIconOutline = CreateOutlineStarIcon(wxSize(128, 128));
 
   InitColumns();
-
-  m_lazyLoadTimer.Bind(wxEVT_TIMER, &BaseChannelList::OnLazyLoad, this,
-                       m_lazyLoadTimer.GetId());
 
   Bind(wxEVT_DPI_CHANGED, &BaseChannelList::OnDPIChanged, this);
 
@@ -200,7 +202,6 @@ BaseChannelList::BaseChannelList(wxWindow *parent, wxWindowID id)
 BaseChannelList::~BaseChannelList() {
   PROFILE_SCOPE("BaseChannelList dtor");
   m_closing.store(true);
-  m_lazyLoadTimer.Stop();
   m_pendingWatchdogTimer.Stop();
 }
 // ---------------------------------------------------------------------------
@@ -293,10 +294,6 @@ void BaseChannelList::EndFavoritesSync() {
 void BaseChannelList::LoadChannels(const std::vector<Channel> &channels,
                                    const std::string &playlistName) {
   PROFILE_SCOPE("BaseChannelList::LoadChannels");
-
-  LOG_DEBUG("[DIAG] BL::LoadChannels shown=%d paused=%d count=%zu",
-            IsShownOnScreen() ? 1 : 0,
-            m_loadingPaused.load() ? 1 : 0, channels.size());
 
   if (m_closing.load())
     return;
@@ -393,7 +390,6 @@ void BaseChannelList::LoadFavoritesChannels(
 // ---------------------------------------------------------------------------
 void BaseChannelList::OnDestroy(wxWindowDestroyEvent &) {
   m_closing.store(true);
-  m_lazyLoadTimer.Stop();
   m_pendingWatchdogTimer.Stop();
 }
 
@@ -421,11 +417,6 @@ void BaseChannelList::OnColumnSorted(wxDataViewEvent &evt) {
 
   bool asc = colPtr->IsSortOrderAscending();
   m_model->SetSorting(col, asc);
-}
-
-void BaseChannelList::OnLazyLoad(wxTimerEvent &evt) {
-  (void)evt;
-  DoLazyLoad();
 }
 
 void BaseChannelList::OnShowEvent(wxShowEvent &evt) {
@@ -500,27 +491,6 @@ void BaseChannelList::DoLazyLoad() {
   }
 
   HandleVisibleRangeChange();
-
-  int inflight = m_inflightLoads.load();
-  size_t totalPending = m_pendingLogoLoads.size() + m_loadQueue.size();
-  double cpuLoad = GetSystemCPULoadPercent();
-
-  if ((cpuLoad >= 0.0 && cpuLoad < 30.0) &&
-      inflight < (m_maxConcurrentLoads / 2) &&
-      totalPending < m_maxTotalPending / 4) {
-
-    size_t cur = m_dynamicPrefetch.load();
-    size_t target = std::min<size_t>(kPrefetchCount * 4, cur + 100);
-    m_dynamicPrefetch.store(target);
-
-    if (ShouldLogBase()) {
-      LOG_DEBUG("DoLazyLoad adaptive prefetch increased to %zu (cpu=%.1f "
-                "inflight=%d pending=%zu)",
-                target, cpuLoad, inflight, totalPending);
-    }
-  } else {
-    m_dynamicPrefetch.store(kPrefetchCount);
-  }
 }
 // ---------------------------------------------------------------------------
 // HandleVisibleRangeChange
@@ -558,11 +528,18 @@ void BaseChannelList::HandleVisibleRangeChange() {
   size_t jumpDist = (newTop > m_lastTopRow) ? (newTop - m_lastTopRow)
                                             : (m_lastTopRow - newTop);
 
-  if (jumpDist >= kLargeJumpMinThreshold) {
+  const size_t jumpThreshold =
+      std::max<size_t>(visibleCount * kLargeJumpScreens, kLargeJumpMinRows);
+  if (jumpDist >= jumpThreshold) {
     std::lock_guard<std::mutex> lk(m_queueMutex);
     m_loadQueue.clear();
     m_queuedKeys.clear();
     m_pendingLogoLoads.clear();
+    // Известный риск (существовал и до правки): очистка pending при живых
+    // in-flight загрузках даст повторный GetLogoAsync при быстром возврате
+    // назад. Отменять in-flight нельзя, поэтому здесь это не лечится —
+    // порог подобран так, чтобы чистка случалась только при реальном
+    // прыжке, а не при подрагивании.
   }
 
   for (size_t row = start; row < end; ++row) {
@@ -642,10 +619,6 @@ void BaseChannelList::EnqueueRowLoad(size_t row, bool highPriority) {
 
 void BaseChannelList::processLoadQueue() {
   PROFILE_SCOPE("BaseChannelList::processLoadQueue");
-
-  LOG_DEBUG("[DIAG] BL::processLoadQueue start queue=%zu pending=%zu inflight=%d",
-            m_loadQueue.size(), m_pendingLogoLoads.size(),
-            m_inflightLoads.load());
 
   if (m_closing.load())
     return;
@@ -914,9 +887,6 @@ void BaseChannelList::PauseLogoLoading() {
   PROFILE_SCOPE("BaseChannelList::PauseLogoLoading");
   if (m_closing.load())
     return;
-
-  if (m_lazyLoadTimer.IsRunning())
-    m_lazyLoadTimer.Stop();
 
   m_queuePaused.store(true);
   m_loadingPaused.store(true);

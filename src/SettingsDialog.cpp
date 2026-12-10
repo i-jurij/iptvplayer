@@ -544,7 +544,7 @@ ErrorCode SettingsDialog::ClearAllCachesSync() {
                  "with disk-only cleanup.");
   } else {
     channelCards->PauseLogoLoading();
-    channelCards->ClearAllCaches(true, true);
+    channelCards->ClearAllCaches(true);
   }
 
   ErrorCode ec = IconManager::DeleteAllIcons();

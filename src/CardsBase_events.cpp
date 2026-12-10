@@ -109,7 +109,7 @@ void CardsBase::OnMouseDown(wxMouseEvent &evt) {
 
 void CardsBase::OnResize(wxSizeEvent &evt) {
   evt.Skip();
-  ClearAllCaches(false, false);
+  // ClearAllCaches на resize не нужен
   if (IsShown()) {
     UpdateLayout();
     InitLRULimits();

@@ -100,7 +100,7 @@ void PosterCards::SetItems(std::vector<PosterItem> &&items) {
   for (const auto &item : m_items)
     m_channels.push_back(ConvertToChannel(item));
 
-  ClearAllCaches(true, true);
+  ClearAllCaches(true);
 
   m_loadMoreInFlight = false;
   m_lastFetchHadMore = false;
@@ -265,7 +265,7 @@ void PosterCards::UpdateLayout() {
 
   m_contentScale = GetContentScale(this);
 
-  ClearAllCaches(false, true);
+  ClearAllCaches(true);
   m_requestedPosters.clear();
 
   m_iconsScale = 0.0;

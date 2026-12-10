@@ -230,8 +230,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
       webpPath.substr(0, webpPath.size() - 5) + ".marker";
 
   EnqueueTask([=]() {
-    LOG_DEBUG("[DIAG] IM::LoadMasterFromDisk p=%s c=%s",
-              playlist.c_str(), channel.c_str());
     // Файлы на диске — первичный факт; проверяем один раз, результат
     // переиспользуется в секциях 1/2/3 (один stat на файл).
     const bool hasSvg = wxFileName(wxString::FromUTF8(svgPath)).FileExists();
@@ -762,8 +760,6 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
 
   EnqueueTask(
       [playlist, channel, url, cb, basePath, markerPath]() {
-        LOG_DEBUG("[DIAG] IM::Download start p=%s c=%s url=%s",
-                  playlist.c_str(), channel.c_str(), url.c_str());
         // --- 1. Проверяем permanent маркер ---
         {
           wxFileName marker(wxString::FromUTF8(markerPath));
@@ -786,8 +782,6 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
         // --- 2. Скачиваем ---
         std::vector<unsigned char> buffer;
         auto [ok, errorType] = DownloadIconToBuffer(url, buffer);
-        LOG_DEBUG("[DIAG] IM::Download done ok=%d type=%d size=%zu", ok ? 1 : 0,
-                  (int)errorType, buffer.size());
         if (!ok) {
           SaveErrorMarkerAsync(basePath, errorType, cb);
           return;

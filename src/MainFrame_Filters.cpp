@@ -230,7 +230,7 @@ void MainFrame::ApplyFiltersAndSort(bool incremental) {
 
   // ⭐ MEMORY RESET on filters (medium)
   if (m_channelCards)
-    m_channelCards->ClearAllCaches(true, true);
+    m_channelCards->ClearAllCaches(true);
 
   // Apply to views
   wxString playlistName = wxString::FromUTF8(m_loadedPlaylistName);

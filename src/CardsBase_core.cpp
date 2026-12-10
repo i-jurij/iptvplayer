@@ -139,11 +139,12 @@ void CardsBase::OnLogoScaledReady(const std::string &scaledKey) {
 
 void CardsBase::SetChannelsBase(const std::vector<Channel> &channels) {
   PROFILE_SCOPE("CardsBase::SetChannelsBase");
+
   m_channelsVersion.fetch_add(1, std::memory_order_relaxed);
 
   m_channels = channels;
 
-  ClearAllCaches(true, true);
+  ClearAllCaches(true);
   m_dirtyCards.clear();
 
   m_logoQueuePQ.clear();

@@ -91,10 +91,9 @@ public:
   SelectCallback m_onSelect;
   // Полная очистка всех RAM-кэшей (локальных и DPI-aware).
   // Если clearScaled==true — очищаются отмасштабированные битмапы
-  // (LogoCache::ClearMemory вызывается). Если clearLRU==true — очищаются
-  // LRU-кэши плиток/строк. Если clearTextLayout==true — очищаются текстовые
-  // и layout-кэши.
-  void ClearAllCaches(bool clearLRU = true, bool clearTextLayout = false);
+  // (LogoCache::ClearMemory вызывается). Если clearTextLayout==true — 
+  // очищаются текстовые и layout-кэши.
+  void ClearAllCaches(bool clearTextLayout = true);
 
   // Приостановить все фоновые загрузки/рескейлы логотипов (без удаления
   // очередей). Используется перед массовой очисткой диска/памяти.

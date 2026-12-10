@@ -637,7 +637,7 @@ void MainFrame::ApplyLogosState() {
   PauseAllLogoLoading();
 
   if (cards) {
-    cards->ClearAllCaches(true, true);
+    cards->ClearAllCaches(true);
   }
   LogoCache::ClearMemory(true);
   LogoCache::ClearPosterMemory();
