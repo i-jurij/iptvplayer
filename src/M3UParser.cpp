@@ -1,6 +1,27 @@
 #include "M3UParser.h"
 #include <sstream>
 
+#include <cstdio>
+
+namespace {
+
+// Фолбэк пустого имени: детерминированное "TV#xxxxxxxx" из URL логотипа
+// (FNV-1a). Различимость каналов для IM/LogoCache/маркеров между сессиями.
+std::string NormalizeChannelNameFallback(const std::string &logoUrl) {
+  if (logoUrl.empty())
+    return "TV";
+  uint32_t h = 2166136261u;
+  for (unsigned char c : logoUrl) {
+    h ^= c;
+    h *= 16777619u;
+  }
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%08x", h);
+  return std::string("TV#") + buf;
+}
+
+} // namespace
+
 // ------------------------------------------------------------
 //  M3UParser
 // ------------------------------------------------------------
@@ -140,10 +161,15 @@ Channel M3UParser::parseExtInfLine(const std::string &extinf,
   }
 
   size_t commaPos = extinf.find_last_of(',');
-  if (commaPos != std::string::npos && commaPos + 1 < extinf.length()) {
+  if (commaPos != std::string::npos && commaPos + 1 < extinf.length())
     channel.setName(trim(extinf.substr(commaPos + 1)));
-  } else {
-    channel.setName("Unknown Channel");
+
+  if (channel.getName().empty()) {
+    // Пустое display-name: tvg-name, затем детерминированный фолбэк.
+    if (!tvgName.empty())
+      channel.setName(tvgName);
+    else
+      channel.setName(NormalizeChannelNameFallback(channel.getLogo()));
   }
 
   return channel;

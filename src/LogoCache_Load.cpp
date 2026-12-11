@@ -18,7 +18,7 @@ static std::atomic<size_t> s_adjustCounter(0);
 
 static const size_t ADJUST_EVERY_N = 64;
 static const uint64_t ADJUST_INTERVAL_MS = 3000;
-static const uint64_t DEBUG_INTERVAL_MS = 2000;
+static const uint64_t DEBUG_INTERVAL_MS = 10000;
 static const uint64_t CLEANUP_INTERVAL_MS = 30000;
 
 static inline uint64_t NowMs() {
