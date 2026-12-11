@@ -346,6 +346,8 @@ ErrorCode IconManager::DeletePlaylistIcons(const std::string &playlist) {
   }
 
   wxLogInfo("IconManager::DeletePlaylistIcons removed: %s", base);
+  MarkerIndexPurgePlaylist(safePlaylist);
+
   return ErrorCode::OK;
 }
 
@@ -378,6 +380,8 @@ ErrorCode IconManager::DeleteAllIcons() {
   }
 
   wxLogInfo("IconManager::DeleteAllIcons removed: %s", iconsBase);
+  MarkerIndexClearAll();
+  
   return ErrorCode::OK;
 }
 
@@ -438,4 +442,5 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
     }
     cont = dir.GetNext(&filename);
   }
+  MarkerIndexPurgePlaylist(safePlaylist);
 }

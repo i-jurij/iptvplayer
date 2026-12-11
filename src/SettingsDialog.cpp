@@ -516,6 +516,8 @@ void SettingsDialog::OnReloadMissingLogos(wxCommandEvent &) {
     size_t removed = 0, skipped = 0, failed = 0;
     RemoveMarkerFilesRecursive(iconsBase, removed, skipped, failed, false);
     size_t found = removed + skipped + failed;
+    
+    IconManager::MarkerIndexClearAll();
 
     LogoCache::ClearAll();
 

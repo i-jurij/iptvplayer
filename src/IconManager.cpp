@@ -25,6 +25,7 @@
 #include <mutex>
 #include <queue>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -86,6 +87,90 @@ void RemoveFileIfExists(const wxString &path) {
     wxRemoveFile(path);
 }
 
+// Negative cache: RAM-карта активных маркеров. Диск — источник истины,
+// карта заполняется лениво, снимается всеми путями удаления маркеров.
+struct MarkerInfo {
+  IconErrorType type;
+  uint64_t createdAtMs;
+};
+std::mutex g_markerIdxMutex;
+std::unordered_map<std::string, MarkerInfo> g_markerIndex;
+std::atomic<uint64_t> g_markerEpoch{0}; // растёт при purge/clearAll
+
+uint64_t MarkerNowMs() {
+  return static_cast<uint64_t>(time(nullptr)) * 1000ull;
+}
+
+uint64_t MarkerIndexGetEpoch() {
+  return g_markerEpoch.load(std::memory_order_relaxed);
+}
+
+std::string MakeMarkerIdxKey(const std::string &playlist,
+                             const std::string &channel) {
+  return NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist) +
+         "/" + NormalizeFileNameForDisk(channel.empty() ? "channel" : channel);
+}
+
+// Ключ карты из пути "<cache>/icons/<playlist>/original/<channel><suffix>".
+bool MarkerKeyFromPath(const std::string &path, std::string &keyOut) {
+  std::string p = path;
+  std::replace(p.begin(), p.end(), '\\', '/');
+  static const char *kSuffixes[] = {".marker.retry", ".marker.5xx", ".marker",
+                                    ".webp",         ".png",        ".svg"};
+  const std::string kIcons = "/icons/";
+  const std::string kOrig = "/original/";
+  const size_t a = p.find(kIcons);
+  if (a == std::string::npos)
+    return false;
+  const size_t plStart = a + kIcons.size();
+  const size_t b = p.find(kOrig, plStart);
+  if (b == std::string::npos)
+    return false;
+  if (p.find('/', b + kOrig.size()) != std::string::npos)
+    return false;
+  std::string channel = p.substr(b + kOrig.size());
+  for (const char *sfx : kSuffixes) {
+    const std::string s(sfx);
+    if (channel.size() > s.size() &&
+        channel.compare(channel.size() - s.size(), s.size(), s) == 0) {
+      channel.resize(channel.size() - s.size());
+      keyOut = p.substr(plStart, b - plStart) + "/" + channel;
+      return true;
+    }
+  }
+  return false;
+}
+
+// epoch фиксируется ДО дисковой операции; если purge/clearAll случился
+// между проверкой и вставкой — запись отбрасывается (иначе stale permanent).
+void MarkerIndexUpsertIfEpoch(uint64_t epoch, const std::string &markerPath,
+                              IconErrorType type, uint64_t createdAtMs) {
+  if (epoch != MarkerIndexGetEpoch())
+    return;
+  std::string key;
+  if (!MarkerKeyFromPath(markerPath, key))
+    return;
+  std::lock_guard<std::mutex> lk(g_markerIdxMutex);
+  g_markerIndex[key] = MarkerInfo{type, createdAtMs};
+}
+
+void MarkerIndexEraseByPath(const std::string &markerPath) {
+  std::string key;
+  if (!MarkerKeyFromPath(markerPath, key))
+    return;
+  std::lock_guard<std::mutex> lk(g_markerIdxMutex);
+  g_markerIndex.erase(key);
+}
+
+// Записать permanent-маркер на диск и в карту (в редких ветках, где
+// маркер пишется напрямую, минуя SaveErrorMarkerAsync).
+void WritePermanentMarkerNow(const std::string &markerPath) {
+  const uint64_t epoch = MarkerIndexGetEpoch();
+  wxFFile f(wxString::FromUTF8(markerPath), "wb");
+  MarkerIndexUpsertIfEpoch(epoch, markerPath, IconErrorType::Permanent,
+                           MarkerNowMs());
+}
+
 // Снять все маркеры канала. markerPath всегда заканчивается на ".marker"
 // (7 символов); base — база канала без расширения.
 // Вызывается при успешном декоде: маркеры перестают быть актуальны.
@@ -94,6 +179,7 @@ void ClearChannelMarkers(const std::string &markerPath) {
   RemoveFileIfExists(wxString::FromUTF8(base + ".marker"));
   RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
   RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+  MarkerIndexEraseByPath(markerPath);
 }
 } // namespace
 
@@ -173,6 +259,11 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
     return;
   }
 
+  if (IsNegativeCached(playlist, channel)) {
+    SafeCallReady(cb, wxNullBitmap);
+    return;
+  }
+
   EnqueueTask([playlist, channel, url, cb]() {
     LoadMasterFromDiskAsync(playlist, channel, [=](wxBitmap bmp) {
       // --- CASE A: нашли нормальный master ---
@@ -244,8 +335,11 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
       // 0b) Permanent маркер — как раньше
       // ---------------------------------------------------------
       {
+        const uint64_t epoch = MarkerIndexGetEpoch();
         wxFileName marker(wxString::FromUTF8(markerPath));
         if (marker.FileExists()) {
+          MarkerIndexUpsertIfEpoch(epoch, markerPath, IconErrorType::Permanent,
+                                   MarkerNowMs());
           SafeCallReady(cb, wxNullBitmap);
           return;
         }
@@ -271,7 +365,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
                                // следующий запрос вернёт null без декода.
                                RemoveFileIfExists(
                                    wxString::FromUTF8(svgPath));
-                               wxFFile m(wxString::FromUTF8(markerPath), "wb");
+                               WritePermanentMarkerNow(markerPath);
                                SafeCallReady(cb, wxNullBitmap);
                                return;
                              }
@@ -309,7 +403,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
                              // Битый файл: удалить + permanent-маркер —
                              // следующий запрос вернёт null без декода.
                              RemoveFileIfExists(wxString::FromUTF8(pngPath));
-                             wxFFile m(wxString::FromUTF8(markerPath), "wb");
+                             WritePermanentMarkerNow(markerPath);
                              SafeCallReady(cb, wxNullBitmap);
                              return;
                            }
@@ -344,7 +438,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
               // Битый файл: удалить + permanent-маркер —
               // следующий запрос вернёт null без декода.
               RemoveFileIfExists(wxString::FromUTF8(webpPath));
-              wxFFile m(wxString::FromUTF8(markerPath), "wb");
+              WritePermanentMarkerNow(markerPath);
               SafeCallReady(cb, wxNullBitmap);
               return;
             }
@@ -581,6 +675,8 @@ bool IconManager::IsErrorMarkerActive(const std::string &pathWebP,
   std::string markerPath =
       pathWebP.substr(0, pathWebP.size() - 5) + suffix; // убрать ".webp"
 
+  const uint64_t epoch = MarkerIndexGetEpoch();
+
   wxFileName fn(wxString::FromUTF8(markerPath));
   if (!fn.FileExists())
     return false;
@@ -607,7 +703,11 @@ bool IconManager::IsErrorMarkerActive(const std::string &pathWebP,
     return false;
 
   time_t now = time(nullptr);
-  return (now - static_cast<time_t>(ts)) < cooldown;
+  const bool active = (now - static_cast<time_t>(ts)) < cooldown;
+  if (active)
+    MarkerIndexUpsertIfEpoch(epoch, markerPath, expectedType,
+                             static_cast<uint64_t>(ts) * 1000ull);
+  return active;
 }
 
 void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
@@ -632,47 +732,58 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
     std::string basePath =
         pathWebP.substr(0, pathWebP.size() - 5); // remove ".webp"
 
+    const uint64_t epoch = MarkerIndexGetEpoch();
+
+    std::string writtenPath;
+    IconErrorType writtenType = errorType;
+
     switch (errorType) {
-      case IconErrorType::Permanent: {
-        // Permanent marker — без timestamp. Заодно чистим протухшие
-        // retry-маркеры, чтобы они не копились рядом с permanent.
-        {
-          wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
-        }
-        RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.retry"));
-        RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.5xx"));
-        break;
+    case IconErrorType::Permanent: {
+      writtenPath = basePath + ".marker";
+      {
+        wxFFile f(wxString::FromUTF8(writtenPath), "wb");
       }
-
-      case IconErrorType::Retryable: {
-        std::string markerPath = basePath + ".marker.retry";
-        int count = ReadRetryCount(markerPath);
-        if (count >= RETRY_MAX_COUNT) {
-          // Max retry exceeded → permanent marker
-          {
-            wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
-          }
-          RemoveFileIfExists(wxString::FromUTF8(markerPath));
-        } else {
-          WriteRetryCount(markerPath, count + 1);
-        }
-        break;
-      }
-
-      case IconErrorType::ServerError: {
-        std::string markerPath = basePath + ".marker.5xx";
-        int count = ReadRetryCount(markerPath);
-        if (count >= RETRY_MAX_COUNT) {
-          {
-            wxFFile f(wxString::FromUTF8(basePath + ".marker"), "wb");
-          }
-          RemoveFileIfExists(wxString::FromUTF8(markerPath));
-        } else {
-          WriteRetryCount(markerPath, count + 1);
-        }
-        break;
-      }
+      RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.retry"));
+      RemoveFileIfExists(wxString::FromUTF8(basePath + ".marker.5xx"));
+      break;
     }
+
+    case IconErrorType::Retryable: {
+      std::string markerPath = basePath + ".marker.retry";
+      int count = ReadRetryCount(markerPath);
+      if (count >= RETRY_MAX_COUNT) {
+        writtenPath = basePath + ".marker";
+        writtenType = IconErrorType::Permanent;
+        {
+          wxFFile f(wxString::FromUTF8(writtenPath), "wb");
+        }
+        RemoveFileIfExists(wxString::FromUTF8(markerPath));
+      } else {
+        WriteRetryCount(markerPath, count + 1);
+        writtenPath = markerPath;
+      }
+      break;
+    }
+
+    case IconErrorType::ServerError: {
+      std::string markerPath = basePath + ".marker.5xx";
+      int count = ReadRetryCount(markerPath);
+      if (count >= RETRY_MAX_COUNT) {
+        writtenPath = basePath + ".marker";
+        writtenType = IconErrorType::Permanent;
+        {
+          wxFFile f(wxString::FromUTF8(writtenPath), "wb");
+        }
+        RemoveFileIfExists(wxString::FromUTF8(markerPath));
+      } else {
+        WriteRetryCount(markerPath, count + 1);
+        writtenPath = markerPath;
+      }
+      break;
+    }
+    }
+
+    MarkerIndexUpsertIfEpoch(epoch, writtenPath, writtenType, MarkerNowMs());
 
     LOG_DEBUG("IconManager::SaveErrorMarkerAsync: type=%d path=%s",
               static_cast<int>(errorType),
@@ -704,6 +815,11 @@ void IconManager::SaveNoLogoMarkerAsync(const std::string &pathWebP,
     }
     wxString markerPath = webp.BeforeLast('.') + ".marker";
     wxFFile f(markerPath, "wb");
+    MarkerIndexUpsertIfEpoch(MarkerIndexGetEpoch(),
+                             pathWebP.substr(0, pathWebP.size() - 5) +
+                                 ".marker",
+                             IconErrorType::Permanent, MarkerNowMs());
+
     SafeCallReady(cb, wxNullBitmap);
   });
 }
@@ -729,8 +845,11 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
       [playlist, channel, url, cb, basePath, markerPath]() {
         // --- 1. Проверяем permanent маркер ---
         {
+          const uint64_t epoch = MarkerIndexGetEpoch();
           wxFileName marker(wxString::FromUTF8(markerPath));
           if (marker.FileExists()) {
+            MarkerIndexUpsertIfEpoch(epoch, markerPath,
+                                     IconErrorType::Permanent, MarkerNowMs());
             SafeCallReady(cb, wxNullBitmap);
             return;
           }
@@ -759,7 +878,7 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
             buffer, basePath, [cb, markerPath](wxBitmap bmp) {
               if (!bmp.IsOk()) {
                 // декодирование не удалось → создаём маркер
-                wxFFile m(wxString::FromUTF8(markerPath), "wb");
+                WritePermanentMarkerNow(markerPath);
                 SafeCallReady(cb, wxNullBitmap);
                 return;
               }
@@ -771,6 +890,7 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
                   markerPath.substr(0, markerPath.size() - 7);
               RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
               RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+              MarkerIndexEraseByPath(markerPath);
 
               SafeCallReady(cb, bmp);
             });
@@ -930,6 +1050,62 @@ void IconManager::ClearMemory() {
         taskQueue.clear();
     }
     qCV.notify_all();
+}
+
+bool IconManager::IsNegativeCached(const std::string &playlist,
+                                   const std::string &channel) {
+  const std::string key = MakeMarkerIdxKey(playlist, channel);
+  std::lock_guard<std::mutex> lk(g_markerIdxMutex);
+  auto it = g_markerIndex.find(key);
+  if (it == g_markerIndex.end())
+    return false;
+  uint64_t ttlMs;
+  switch (it->second.type) {
+  case IconErrorType::Retryable:
+    ttlMs = uint64_t(RETRY_COOLDOWN_RETRYABLE) * 1000ull;
+    break;
+  case IconErrorType::ServerError:
+    ttlMs = uint64_t(RETRY_COOLDOWN_SERVER) * 1000ull;
+    break;
+  default: // Permanent — без TTL, снимается только purge/clearAll
+    return true;
+  }
+  if (MarkerNowMs() - it->second.createdAtMs > ttlMs) {
+    g_markerIndex.erase(it);
+    return false;
+  }
+  return true;
+}
+
+void IconManager::MarkerIndexClearAll() {
+  std::lock_guard<std::mutex> lk(g_markerIdxMutex);
+  g_markerIndex.clear();
+  g_markerEpoch.fetch_add(1, std::memory_order_relaxed);
+}
+
+void IconManager::MarkerIndexPurgePlaylist(const std::string &safePlaylist) {
+  std::lock_guard<std::mutex> lk(g_markerIdxMutex);
+  if (!g_markerIndex.empty()) {
+    const std::string prefix = safePlaylist + "/";
+    for (auto it = g_markerIndex.begin(); it != g_markerIndex.end();) {
+      if (it->first.compare(0, prefix.size(), prefix) == 0)
+        it = g_markerIndex.erase(it);
+      else
+        ++it;
+    }
+  }
+  // Осиротевшие каталоги (переименование плейлиста мимо purge).
+  const wxString iconsBase = wxString::FromUTF8(GetCacheDir()) + "/icons";
+  for (auto it = g_markerIndex.begin(); it != g_markerIndex.end();) {
+    const size_t slash = it->first.find('/');
+    const std::string dir =
+        slash == std::string::npos ? std::string() : it->first.substr(0, slash);
+    if (dir.empty() || !wxDirExists(iconsBase + "/" + wxString::FromUTF8(dir)))
+      it = g_markerIndex.erase(it);
+    else
+      ++it;
+  }
+  g_markerEpoch.fetch_add(1, std::memory_order_relaxed);
 }
 
 void IconManager::WorkerLoop() {

@@ -86,6 +86,14 @@ public:
   static void CleanupUnusedIcons(const std::string &playlist,
                                  const std::vector<std::string> &validNames,
                                  bool clearPermanentForValid = true);
+  // Negative cache: канал с активным маркером ошибки → мгновенный null
+  // без очереди и диска. RAM-карта ленивая (диск — источник истины).
+  static bool IsNegativeCached(const std::string &playlist,
+                               const std::string &channel);
+
+  // Полный сброс RAM-карты — после удаления маркерных файлов вне
+  // IconManager (Reload missing logos в настройках).
+  static void MarkerIndexClearAll();
 
   static void PauseLoading();
   static void ResumeLoading();
@@ -98,6 +106,8 @@ private:
 
   static void WorkerLoop();
   
+  static void MarkerIndexPurgePlaylist(const std::string &safePlaylist);
+
   // pause control for worker queue
   static std::atomic<bool> paused;
 
