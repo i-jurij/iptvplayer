@@ -36,6 +36,12 @@ static constexpr int kPendingWatchdogIntervalMs = 700;
 static constexpr size_t kLargeJumpScreens = 2;
 static constexpr size_t kLargeJumpMinRows = 30;
 
+// Стартовый префетч в экранах (индустриальная норма 3–5 экранов вперёд):
+// спроси у Visible-экрана, а не у фиксированного числа строк. Ярусовые
+// значения из Utils_Perf остаются потолками.
+static constexpr size_t kPrefetchScreens = 5;
+static constexpr size_t kPrefetchMinRows = 30;
+
 // ---------------------------------------------------------------------------
 // Logging control
 static std::atomic<bool> s_verboseBaseList{false};
@@ -185,8 +191,9 @@ BaseChannelList::BaseChannelList(wxWindow *parent, wxWindowID id)
 
   m_dynamicPrefetch.store(kPrefetchCount);
 
-  m_pendingWatchdogTimer.Bind(wxEVT_TIMER, &BaseChannelList::OnPendingWatchdog,
-                              this);
+  m_pendingWatchdogTimer.SetOwner(this, wxID_HIGHEST + 7);
+  Bind(wxEVT_TIMER, &BaseChannelList::OnPendingWatchdog, this,
+       wxID_HIGHEST + 7);
   m_pendingWatchdogTimer.Start(kPendingWatchdogIntervalMs, wxTIMER_CONTINUOUS);
 
   m_processQueueTimer.SetOwner(this, wxID_HIGHEST + 6);
@@ -338,7 +345,12 @@ void BaseChannelList::LoadChannels(const std::vector<Channel> &channels,
 
   size_t modelCount = m_model->GetCount();
 
+  // Стартовый префетч: 5 экранов от видимой зоны. Ярусовый basePrefetch
+  // и бюджет очереди — потолки поверх экранной нормы.
   size_t prefetchLimit = std::min(m_dynamicPrefetch.load(), modelCount);
+  prefetchLimit = std::min(
+      prefetchLimit,
+      std::max<size_t>(visible * kPrefetchScreens, kPrefetchMinRows));
   prefetchLimit = std::min(prefetchLimit, m_maxTotalPending / 4 + (size_t)50);
 
   size_t visibleEnd = std::min(modelCount, top + visible);

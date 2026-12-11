@@ -819,20 +819,13 @@ void MainFrame::CleanupLogosForPlaylist(Playlist *pl) {
   for (const auto &ch : pl->getChannels())
     validNames.push_back(ch.getName());
 
-  IconManager::CleanupUnusedIcons(pl->getTitle(), validNames);
+  // Орфаны + смена расширений удаляются, permanent-маркеры живых каналов
+  // снимаются (свежая попытка после обновления)
+  IconManager::CleanupUnusedIcons(pl->getTitle(), validNames,
+                                  /*clearPermanentForValid=*/true);
 
-  // Удаляем .marker файлы
-  const std::string playlist = pl->getTitle();
-  for (const auto &ch : pl->getChannels()) {
-    const std::string &name = ch.getName();
-    std::string markerPath = IconManager::GetIconPath(playlist, name);
-    if (markerPath.size() > 5)
-      markerPath = markerPath.substr(0, markerPath.size() - 5) + ".marker";
-    wxString mpath = wxString::FromUTF8(markerPath);
-    if (wxFileExists(mpath)) {
-      wxRemoveFile(mpath);
-    }
-  }
+  if (pl->getTitle() == m_loadedPlaylistName)
+    m_playlistUpdated = true;
 }
 
 void MainFrame::CleanupLogosForAllPlaylists() {
@@ -840,16 +833,8 @@ void MainFrame::CleanupLogosForAllPlaylists() {
   if (!mgr)
     return;
 
-  for (const auto &plPtr : mgr->getPlaylists()) {
-    Playlist *pl = plPtr.get();
-    if (!pl)
-      continue;
-    CleanupLogosForPlaylist(pl);
-
-    if (pl->getTitle() == m_loadedPlaylistName) {
-      m_playlistUpdated = true;
-    }
-  }
+  for (const auto &plPtr : mgr->getPlaylists())
+    CleanupLogosForPlaylist(plPtr.get());
 }
 
 wxString MainFrame::GetPlaylistName(Playlist *pl) const {

@@ -75,8 +75,18 @@ public:
 
   // Удаляет все иконки (вся папка icons)
   static ErrorCode DeleteAllIcons();
+  // Очистка иконок плейлиста: удаляет орфанов (файлы каналов, которых нет
+  // в списке) всех типов — .webp/.png/.svg и их маркеры. За один проход
+  // по каталогу, с классификацией по суффиксу.
+  // clearPermanentForValid=true дополнительно снимает permanent-маркеры
+  // (.marker) живых каналов — семантика «после обновления плейлиста URL
+  // могли измениться, дать свежую попытку» (используется после UpdateAll).
+  // Retry-маркеры живых каналов не трогаются в любом случае: их жизненным
+  // циклом (cooldown, счётчик retry) управляет IconManager.
   static void CleanupUnusedIcons(const std::string &playlist,
-                                 const std::vector<std::string> &validNames);
+                                 const std::vector<std::string> &validNames,
+                                 bool clearPermanentForValid = true);
+
   static void PauseLoading();
   static void ResumeLoading();
   static bool IsPausedLoaded();

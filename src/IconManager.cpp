@@ -167,9 +167,6 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
                                   const std::string &channel,
                                   const std::string &url, IconCallback cb) {
    PROFILE_SCOPE("IconManager::EnsureIconAsync");
-   LOG_DEBUG("IconManager::EnsureIconAsync p=%s c=%s url=%s thread=%zu",
-           playlist.c_str(), channel.c_str(), SanitizeUrlForLog(url).c_str(),
-         std::hash<std::thread::id>{}(std::this_thread::get_id()));
 
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxNullBitmap);
@@ -192,18 +189,12 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
 
       // --- CASE C: файла нет → скачиваем ---
       DownloadAndProcessAsync(playlist, channel, url, [=](wxBitmap dlBmp) {
-        // LOG_DEBUG("IconManager::Download start p=%s c=%s url=%s",
-        //         playlist.c_str(), channel.c_str(), SanitizeUrlForLog(url).c_str());
-
         if (!dlBmp.IsOk() || dlBmp.GetWidth() <= 1 || dlBmp.GetHeight() <= 1) {
           SafeCallReady(cb, wxNullBitmap);
           return;
         }
 
         SafeCallReady(cb, dlBmp);
-
-        // LOG_DEBUG("IconManager::Download done p=%s c=%s url=%s",
-        //         playlist.c_str(), channel.c_str(), SanitizeUrlForLog(url).c_str());
       });
     });
   });
@@ -256,10 +247,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         wxFileName marker(wxString::FromUTF8(markerPath));
         if (marker.FileExists()) {
           SafeCallReady(cb, wxNullBitmap);
-          // LOG_DEBUG(
-          //   "IconManager::LoadMasterFromDiskAsync marker exists p=%s c=%s",
-          // playlist.c_str(), channel.c_str());
-
           return;
         }
       }
@@ -291,10 +278,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
                              // Успех → маркеры канала больше не актуальны
                              ClearChannelMarkers(markerPath);
                              SafeCallReady(cb, bmp);
-                             // LOG_DEBUG("IconManager::LoadMasterFromDiskAsync
-                             // "
-                             //         "found SVG p=%s c=%s",
-                             //       playlist.c_str(), channel.c_str());
                            });
             return;
           }
@@ -312,11 +295,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         {
           wxFFile f(wxString::FromUTF8(pngPath), "rb");
           if (f.IsOpened()) {
-            // LOG_DEBUG("IconManager::LoadMasterFromDiskAsync reading PNG p=%s
-            // "
-            //         "c=%s path=%s",
-            //       playlist.c_str(), channel.c_str(), pngPath.c_str());
-
             size_t size = f.Length();
             data.resize(size);
             f.Read(data.data(), size);
@@ -324,11 +302,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         }
 
         if (!data.empty()) {
-
-          // PROFILE_SCOPE("IconManager::PNG_Decode");
-          // LOG_DEBUG("IconManager::PNG_Decode start p=%s c=%s",
-          // playlist.c_str(), channel.c_str());
-
           DecodePngAsync(data,
                          [cb, markerPath, pngPath, channel,
                           playlist](wxBitmap bmp) {
@@ -343,12 +316,6 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
                            // Успех → маркеры канала больше не актуальны
                            ClearChannelMarkers(markerPath);
                            SafeCallReady(cb, bmp);
-
-                           // LOG_DEBUG("IconManager::PNG_Decode done p=%s c=%s
-                           // w=%d h=%d",
-                           //         playlist.c_str(), channel.c_str(),
-                           //         bmp.GetWidth(),
-                           //       bmp.GetHeight());
                          });
           return;
         }
@@ -814,7 +781,6 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
 std::pair<bool, IconErrorType> IconManager::DownloadIconToBuffer(
     const std::string &url, std::vector<unsigned char> &buffer) {
   PROFILE_SCOPE("IconManager::DownloadIconToBuffer");
-  // LOG_DEBUG("IconManager::DownloadIconToBuffer start url=%s", SanitizeUrlForLog(url).c_str());
 
   struct DownloadContext {
     std::vector<unsigned char> *buf;

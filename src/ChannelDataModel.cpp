@@ -201,8 +201,6 @@ void ChannelDataModel::SafeUpdateRowByName(
     return;
   }
 
-  // LOG_DEBUG("SafeUpdateRowByName found playlist=%s name=%s row=%zu",
-  //         playlist.c_str(), name.c_str(), foundIndex);
   RowChanged((unsigned)foundIndex);
 }
 

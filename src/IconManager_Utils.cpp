@@ -382,7 +382,8 @@ ErrorCode IconManager::DeleteAllIcons() {
 }
 
 void IconManager::CleanupUnusedIcons(const std::string &playlist,
-                                     const std::vector<std::string> &valid) {
+                                     const std::vector<std::string> &valid,
+                                     bool clearPermanentForValid) {
   // Нормализация как в GetIconPath — иначе функция искала каталог
   // по сырому имени и молча выходила при wxDirExists() == false.
   const std::string safePlaylist =
@@ -398,23 +399,43 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
   if (!wxDirExists(base))
     return;
 
-  std::set<std::string> validSet(valid.begin(), valid.end());
+  // Имена файлов на диске нормализованы тем же NormalizeFileNameForDisk
+  // (см. GetIconPath/GetSvgPath). Сравнивать их нужно с ТОЙ ЖЕ нормализацией
+  std::set<std::string> validSet;
+  for (const auto &n : valid) {
+    std::string safe = NormalizeFileNameForDisk(n.empty() ? "channel" : n);
+    if (!safe.empty())
+      validSet.insert(std::move(safe));
+  }
+
+  // Один проход по каталогу. Порядок в списке важен: длинные
+  // маркерные суффиксы проверяются раньше короткого ".marker", иначе
+  // "X.marker.retry" обрезался бы до "X.marker" и решался неверно.
+  // Файлы с неизвестным суффиксом не трогаем.
+  static const char *kSuffixes[] = {".marker.retry", ".marker.5xx", ".marker",
+                                    ".webp",         ".png",        ".svg"};
 
   wxDir dir(base);
   wxString filename;
-
-  auto cleanup = [&](const char *ext) {
-    bool cont = dir.GetFirst(&filename, ext, wxDIR_FILES);
-    while (cont) {
-      wxString name = filename.BeforeLast('.');
-      if (!validSet.count(name.ToStdString())) {
-        wxRemoveFile(base + filename);
+  bool cont = dir.GetFirst(&filename, "", wxDIR_FILES);
+  while (cont) {
+    const std::string fn = filename.ToStdString();
+    for (const char *sfx : kSuffixes) {
+      const std::string suffix(sfx);
+      if (fn.size() > suffix.size() &&
+          fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0) {
+        const std::string chan = fn.substr(0, fn.size() - suffix.size());
+        const bool isValid = validSet.count(chan) != 0;
+        bool remove = !isValid;
+        // Перманент-маркер живого канала: только по флагу — после
+        // обновления плейлиста URL могли измениться, даём свежую попытку.
+        if (!remove && clearPermanentForValid && suffix == ".marker")
+          remove = true;
+        if (remove)
+          wxRemoveFile(base + filename);
+        break; // суффикс найден — решение принято
       }
-      cont = dir.GetNext(&filename);
     }
-  };
-
-  cleanup("*.webp");
-  cleanup("*.png");
-  cleanup("*.svg");
+    cont = dir.GetNext(&filename);
+  }
 }
