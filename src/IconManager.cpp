@@ -255,17 +255,17 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
    PROFILE_SCOPE("IconManager::EnsureIconAsync");
 
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
   if (IsNegativeCached(playlist, channel)) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
   EnqueueTask([playlist, channel, url, cb]() {
-    LoadMasterFromDiskAsync(playlist, channel, [=](wxBitmap bmp) {
+    LoadMasterFromDiskAsync(playlist, channel, [=](const wxImage &bmp) {
       // --- CASE A: нашли нормальный master ---
       if (bmp.IsOk() && bmp.GetWidth() > 1 && bmp.GetHeight() > 1) {
         SafeCallReady(cb, bmp);
@@ -274,14 +274,14 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
 
       // --- CASE B: файл есть, но логотип пустой (маркер) ---
       if (bmp.IsOk() && (bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1)) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
 
       // --- CASE C: файла нет → скачиваем ---
-      DownloadAndProcessAsync(playlist, channel, url, [=](wxBitmap dlBmp) {
+      DownloadAndProcessAsync(playlist, channel, url, [=](const wxImage &dlBmp) {
         if (!dlBmp.IsOk() || dlBmp.GetWidth() <= 1 || dlBmp.GetHeight() <= 1) {
-          SafeCallReady(cb, wxNullBitmap);
+          SafeCallReady(cb, wxImage());
           return;
         }
 
@@ -301,7 +301,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
                                           const std::string &channel,
                                           IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -323,11 +323,11 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
     // при неудаче — удалить файл и записать permanent).
     if (!hasSvg && !hasPng && !hasWebp) {
       if (IsErrorMarkerActive(webpPath, IconErrorType::Retryable)) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
       if (IsErrorMarkerActive(webpPath, IconErrorType::ServerError)) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
 
@@ -340,7 +340,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         if (marker.FileExists()) {
           MarkerIndexUpsertIfEpoch(epoch, markerPath, IconErrorType::Permanent,
                                    MarkerNowMs());
-          SafeCallReady(cb, wxNullBitmap);
+          SafeCallReady(cb, wxImage());
           return;
         }
       }
@@ -359,14 +359,14 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
           if (!svgText.empty() && svgText.StartsWith("<svg")) {
             RenderSvgAsync(std::string(svgText.ToUTF8()),
                            [cb, markerPath, svgPath, channel,
-                            playlist](wxBitmap bmp) {
+                            playlist](const wxImage &bmp) {
                              if (!bmp.IsOk()) {
                                // Битый файл: удалить + permanent-маркер —
                                // следующий запрос вернёт null без декода.
                                RemoveFileIfExists(
                                    wxString::FromUTF8(svgPath));
                                WritePermanentMarkerNow(markerPath);
-                               SafeCallReady(cb, wxNullBitmap);
+                               SafeCallReady(cb, wxImage());
                                return;
                              }
                              // Успех → маркеры канала больше не актуальны
@@ -398,13 +398,13 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         if (!data.empty()) {
           DecodePngAsync(data,
                          [cb, markerPath, pngPath, channel,
-                          playlist](wxBitmap bmp) {
+                          playlist](const wxImage &bmp) {
                            if (!bmp.IsOk()) {
                              // Битый файл: удалить + permanent-маркер —
                              // следующий запрос вернёт null без декода.
                              RemoveFileIfExists(wxString::FromUTF8(pngPath));
                              WritePermanentMarkerNow(markerPath);
-                             SafeCallReady(cb, wxNullBitmap);
+                             SafeCallReady(cb, wxImage());
                              return;
                            }
                            // Успех → маркеры канала больше не актуальны
@@ -433,13 +433,13 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
         }
 
         if (!data.empty()) {
-          DecodeWebpAsync(data, [cb, markerPath, webpPath](wxBitmap bmp) {
+          DecodeWebpAsync(data, [cb, markerPath, webpPath](const wxImage &bmp) {
             if (!bmp.IsOk()) {
               // Битый файл: удалить + permanent-маркер —
               // следующий запрос вернёт null без декода.
               RemoveFileIfExists(wxString::FromUTF8(webpPath));
               WritePermanentMarkerNow(markerPath);
-              SafeCallReady(cb, wxNullBitmap);
+              SafeCallReady(cb, wxImage());
               return;
             }
             // Успех → маркеры канала больше не актуальны
@@ -454,7 +454,7 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
     // ---------------------------------------------------------
     // 4) НИЧЕГО НЕ НАЙДЕНО → ВОЗВРАЩАЕМ ПУСТОЙ BITMAP
     // ---------------------------------------------------------
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
   });
 }
 
@@ -471,7 +471,7 @@ void IconManager::ProcessDownloadedIconAsync(
     const std::vector<unsigned char> &data, const std::string &finalPathWebP,
     IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -593,11 +593,10 @@ void IconManager::ProcessDownloadedIconAsync(
 
         if (wxTheApp) {
           wxTheApp->CallAfter([cb, img = std::move(img)]() {
-            wxBitmap bmp(img);
-            SafeCallReady(cb, bmp);
+            SafeCallReady(cb, img); // без wxBitmap bmp(img): конверсия не нужна
           });
         } else {
-          SafeCallReady(cb, wxNullBitmap);
+          SafeCallReady(cb, wxImage());
         }
         return;
       }
@@ -714,7 +713,7 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
                                        IconErrorType errorType,
                                        IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -789,7 +788,7 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
               static_cast<int>(errorType),
               SanitizeUrlForLog(pathWebP).c_str());
 
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
   });
 }
 
@@ -799,7 +798,7 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
 void IconManager::SaveNoLogoMarkerAsync(const std::string &pathWebP,
                                         IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -820,7 +819,7 @@ void IconManager::SaveNoLogoMarkerAsync(const std::string &pathWebP,
                                  ".marker",
                              IconErrorType::Permanent, MarkerNowMs());
 
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
   });
 }
 
@@ -833,7 +832,7 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
                                           const std::string &url,
                                           IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -850,18 +849,18 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
           if (marker.FileExists()) {
             MarkerIndexUpsertIfEpoch(epoch, markerPath,
                                      IconErrorType::Permanent, MarkerNowMs());
-            SafeCallReady(cb, wxNullBitmap);
+            SafeCallReady(cb, wxImage());
             return;
           }
         }
 
         // --- 1a. Проверить retry-маркеры (cooldown) ---
         if (IsErrorMarkerActive(basePath, IconErrorType::Retryable)) {
-          SafeCallReady(cb, wxNullBitmap);
+          SafeCallReady(cb, wxImage());
           return;
         }
         if (IsErrorMarkerActive(basePath, IconErrorType::ServerError)) {
-          SafeCallReady(cb, wxNullBitmap);
+          SafeCallReady(cb, wxImage());
           return;
         }
 
@@ -875,11 +874,11 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
 
         // --- 3. Обрабатываем скачанное ---
         ProcessDownloadedIconAsync(
-            buffer, basePath, [cb, markerPath](wxBitmap bmp) {
+            buffer, basePath, [cb, markerPath](const wxImage &bmp) {
               if (!bmp.IsOk()) {
                 // декодирование не удалось → создаём маркер
                 WritePermanentMarkerNow(markerPath);
-                SafeCallReady(cb, wxNullBitmap);
+                SafeCallReady(cb, wxImage());
                 return;
               }
 

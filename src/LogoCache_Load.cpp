@@ -63,9 +63,9 @@ bool LogoCache::HasMaster(const std::string &p, const std::string &c) {
 }
 
 void LogoCache::PutMaster(const std::string &p, const std::string &c,
-                          const LogoBitmapPtr &bmpPtr) {
-  if (!bmpPtr || !bmpPtr->IsOk() || bmpPtr->GetWidth() <= 0 ||
-      bmpPtr->GetHeight() <= 0)
+                          const LogoImagePtr &imgPtr) {
+  if (!imgPtr || !imgPtr->IsOk() || imgPtr->GetWidth() <= 0 ||
+      imgPtr->GetHeight() <= 0)
     return;
 
   {
@@ -78,7 +78,7 @@ void LogoCache::PutMaster(const std::string &p, const std::string &c,
       e = Cache().PeekMut(mk);          // без повторного touch
     }
     if (e) {
-      e->master = bmpPtr;
+      e->master = imgPtr;
       e->lastAccess = std::chrono::steady_clock::now();
     }
   }
@@ -88,7 +88,8 @@ void LogoCache::PutMaster(const std::string &p, const std::string &c,
 }
 
 void LogoCache::EnsureMasterAsync(const std::string &p, const std::string &c,
-                                  const std::string &url, LogoCallback cb) {
+                                  const std::string &url,
+                                  LogoImageCallback cb) {
   auto mk = MakeMasterKey(p, c);
   bool needLoad = false;
 
@@ -117,15 +118,16 @@ void LogoCache::EnsureMasterAsync(const std::string &p, const std::string &c,
     return;
   }
 
-  IconManager::EnsureIconAsync(p, c, url, [=](wxBitmap master) {
-    LogoBitmapPtr masterPtr = nullptr;
+  IconManager::EnsureIconAsync(p, c, url, [=](const wxImage &master) {
+    LogoImagePtr masterPtr;
     if (master.IsOk() && master.GetWidth() > 0 && master.GetHeight() > 0)
-      masterPtr = std::make_shared<wxBitmap>(master);
+      masterPtr = std::make_shared<wxImage>(master);
 
     if (masterPtr)
       PutMaster(p, c, masterPtr);
 
-    std::vector<LogoCallback> pendingCallbacks;
+    std::vector<LogoImageCallback> pendingCallbacks;
+
     {
       std::lock_guard<std::mutex> lock(s_mutex);
       auto it = s_masterPending.find(mk);
@@ -149,7 +151,7 @@ void LogoCache::EnsureMasterAsync(const std::string &p, const std::string &c,
 }
 
 void LogoCache::EnsureMaster(const std::string &p, const std::string &c,
-                             const std::string &url, LogoCallback cb) {
+                             const std::string &url, LogoImageCallback cb) {
   {
     std::lock_guard<std::mutex> lock(s_mutex);
     auto mk = MakeMasterKey(p, c);
@@ -305,18 +307,20 @@ void LogoCache::ClearMemory(bool force) {
   // выбрасывает задачи из очереди без вызова их колбэков. Если pending
   // не разобрать, s_masterPending[mk].isLoading остаётся true навсегда —
   // следующий EnsureMasterAsync по этому каналу не запустит загрузку.
-  std::vector<LogoCallback> toFail;
+  std::vector<LogoImageCallback> toFailMaster;
+  std::vector<LogoCallback> toFailScaled;
+
   {
     std::lock_guard<std::mutex> lock(s_mutex);
     for (auto &kv : s_masterPending)
       for (auto &cb : kv.second.callbacks)
         if (cb)
-          toFail.push_back(cb);
+          toFailMaster.push_back(cb);
     s_masterPending.clear();
     for (auto &kv : s_scaledPending)
       for (auto &cb : kv.second.callbacks)
         if (cb)
-          toFail.push_back(cb);
+          toFailScaled.push_back(cb);
     s_scaledPending.clear();
 
     if (!debounced) {
@@ -334,12 +338,19 @@ void LogoCache::ClearMemory(bool force) {
   // LogoCache, а s_mutex нерекурсивный — синхронный вызов под локом
   // дал бы deadlock.
   if (wxTheApp) {
-    for (auto &cb : toFail) {
+    for (auto &cb : toFailMaster) {
+      auto cb_copy = cb;
+      wxTheApp->CallAfter([cb_copy]() { cb_copy(nullptr); });
+    }
+    for (auto &cb : toFailScaled) {
       auto cb_copy = cb;
       wxTheApp->CallAfter([cb_copy]() { cb_copy(nullptr); });
     }
   } else {
-    for (auto &cb : toFail)
+    for (auto &cb : toFailMaster)
+      if (cb)
+        cb(nullptr);
+    for (auto &cb : toFailScaled)
       if (cb)
         cb(nullptr);
   }

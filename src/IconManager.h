@@ -27,7 +27,7 @@ enum class IconErrorType : uint8_t {
 
 class IconManager {
 public:
-  using IconCallback = std::function<void(const wxBitmap &)>;
+  using IconCallback = std::function<void(const wxImage &)>;
 
   // ------------------------------------------------------------------------
   //  ИНИЦИАЛИЗАЦИЯ / ЗАВЕРШЕНИЕ
@@ -169,7 +169,7 @@ private:
   static void EnqueueTask(std::function<void()> fn, int priority = 0,
                           bool isNetwork = false);
   static void ProcessQueue();
-  static void SafeCallReady(IconCallback cb, const wxBitmap &bmp);
+  static void SafeCallReady(IconCallback cb, const wxImage &bmp);
 
   static std::atomic<bool> shuttingDown;
   static std::atomic<bool> queueStarted;

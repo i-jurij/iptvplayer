@@ -28,17 +28,13 @@ std::unordered_map<std::string, PendingPoster> s_posterPending;
 
 constexpr size_t kMaxPendingPerKey = 16;
 
-wxBitmap ScalePosterToTarget(const wxBitmap &master, int targetW, int targetH,
+wxBitmap ScalePosterToTarget(const wxImage &master, int targetW, int targetH,
                              const wxColour &bgColor) {
   if (!master.IsOk() || targetW <= 0 || targetH <= 0)
     return wxBitmap();
 
-  wxImage img = master.ConvertToImage();
-  if (!img.IsOk())
-    return wxBitmap();
-
-  const int origW = img.GetWidth();
-  const int origH = img.GetHeight();
+  const int origW = master.GetWidth();
+  const int origH = master.GetHeight();
   if (origW <= 0 || origH <= 0)
     return wxBitmap();
 
@@ -47,7 +43,12 @@ wxBitmap ScalePosterToTarget(const wxBitmap &master, int targetW, int targetH,
   const int newW = std::max(1, static_cast<int>(origW * scale));
   const int newH = std::max(1, static_cast<int>(origH * scale));
 
+  wxImage img = master; // копия COW: чтения шарят буфер, Rescale
+                        // перепривязывает хэндл на новый буфер —
+                        // мастер в кэше не затрагивается
   img.Rescale(newW, newH, wxIMAGE_QUALITY_HIGH);
+  if (!img.IsOk())
+    return wxBitmap();
 
   wxBitmap out(targetW, targetH);
   {
@@ -153,53 +154,55 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
       pending.callbacks.push_back(cb);
   }
 
-  IconManager::EnsureIconAsync(playlist, mediaKey, url, [=](wxBitmap master) {
-    if (!master.IsOk() || master.GetWidth() < 2 || master.GetHeight() < 2) {
-      std::vector<LogoCallback> cbs;
-      {
-        std::lock_guard<std::mutex> lock(s_posterMutex);
-        auto it = s_posterPending.find(key);
-        if (it != s_posterPending.end()) {
-          cbs.swap(it->second.callbacks);
-          s_posterPending.erase(it);
+  IconManager::EnsureIconAsync(
+      playlist, mediaKey, url, [=](const wxImage &master) {
+        if (!master.IsOk() || master.GetWidth() < 2 || master.GetHeight() < 2) {
+          std::vector<LogoCallback> cbs;
+          {
+            std::lock_guard<std::mutex> lock(s_posterMutex);
+            auto it = s_posterPending.find(key);
+            if (it != s_posterPending.end()) {
+              cbs.swap(it->second.callbacks);
+              s_posterPending.erase(it);
+            }
+          }
+          if (wxTheApp) {
+            for (auto &c : cbs) {
+              if (c) {
+                auto cc = c;
+                wxTheApp->CallAfter([cc]() { cc(nullptr); });
+              }
+            }
+          }
+          return;
         }
-      }
-      if (wxTheApp) {
-        for (auto &c : cbs) {
-          if (c) {
-            auto cc = c;
-            wxTheApp->CallAfter([cc]() { cc(nullptr); });
+
+        wxBitmap scaled =
+            ScalePosterToTarget(master, targetW, targetH, bgColor);
+        LogoBitmapPtr ptr;
+        if (scaled.IsOk())
+          ptr = std::make_shared<wxBitmap>(std::move(scaled));
+
+        std::vector<LogoCallback> cbs;
+        {
+          std::lock_guard<std::mutex> lock(s_posterMutex);
+          auto it = s_posterPending.find(key);
+          if (it != s_posterPending.end()) {
+            cbs.swap(it->second.callbacks);
+            s_posterPending.erase(it);
+          }
+          if (ptr)
+            s_posterCache.Put(key, ptr);
+        }
+
+        if (wxTheApp) {
+          for (auto &c : cbs) {
+            if (c) {
+              auto cc = c;
+              auto p = ptr;
+              wxTheApp->CallAfter([cc, p]() { cc(p); });
+            }
           }
         }
-      }
-      return;
-    }
-
-    wxBitmap scaled = ScalePosterToTarget(master, targetW, targetH, bgColor);
-    LogoBitmapPtr ptr;
-    if (scaled.IsOk())
-      ptr = std::make_shared<wxBitmap>(std::move(scaled));
-
-    std::vector<LogoCallback> cbs;
-    {
-      std::lock_guard<std::mutex> lock(s_posterMutex);
-      auto it = s_posterPending.find(key);
-      if (it != s_posterPending.end()) {
-        cbs.swap(it->second.callbacks);
-        s_posterPending.erase(it);
-      }
-      if (ptr)
-        s_posterCache.Put(key, ptr);
-    }
-
-    if (wxTheApp) {
-      for (auto &c : cbs) {
-        if (c) {
-          auto cc = c;
-          auto p = ptr;
-          wxTheApp->CallAfter([cc, p]() { cc(p); });
-        }
-      }
-    }
-  });
+      });
 }

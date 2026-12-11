@@ -26,7 +26,7 @@ std::mutex LogoCache::s_mutex;
 
 std::function<void(const std::string &)> LogoCache::s_onScaledReady;
 
-std::unordered_map<std::string, LogoCache::PendingOps>
+std::unordered_map<std::string, LogoCache::ImagePendingOps>
     LogoCache::s_masterPending;
 std::unordered_map<std::string, LogoCache::PendingOps>
     LogoCache::s_scaledPending;

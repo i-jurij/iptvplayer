@@ -28,6 +28,10 @@ public:
 
   using LogoBitmapPtr = std::shared_ptr<wxBitmap>;
   using LogoCallback = std::function<void(const LogoBitmapPtr &)>;
+  // Мастер хранится как wxImage: пиксельная математика без конверсий
+  // и без ограничения wxBitmap на вторичные потоки.
+  using LogoImagePtr = std::shared_ptr<wxImage>;
+  using LogoImageCallback = std::function<void(const LogoImagePtr &)>;
 
   static void PauseLoading();
   static void ResumeLoading();
@@ -44,11 +48,11 @@ public:
                         const std::string &channel);
 
   static void PutMaster(const std::string &playlist, const std::string &channel,
-                        const LogoBitmapPtr &masterBmp);
+                        const LogoImagePtr &masterImg);
 
   static void EnsureMaster(const std::string &playlist,
                            const std::string &channel, const std::string &url,
-                           LogoCallback cb = nullptr);
+                           LogoImageCallback cb = nullptr);
 
   static void ClearScaled();
   static void ClearAll();
@@ -125,18 +129,18 @@ private:
                                    const std::string &channel);
 
   // --- Worker‑функции ---
-  static void RescaleAsync(const LogoBitmapPtr &master,
+  static void RescaleAsync(const LogoImagePtr &master,
                            const std::string &playlist,
                            const std::string &channel, int w, int h,
                            int scale100, double scaleFactor, LogoCallback cb);
 
   static void EnsureMasterAsync(const std::string &playlist,
                                 const std::string &channel,
-                                const std::string &url, LogoCallback cb);
+                                const std::string &url, LogoImageCallback cb);
 
   // --- Структуры ---
   struct LogoEntry {
-    LogoBitmapPtr master;
+    LogoImagePtr master;
     std::unordered_map<std::string, LogoBitmapPtr> scaled;
     //  время последнего использования master
     std::chrono::steady_clock::time_point lastAccess;
@@ -163,13 +167,20 @@ private:
 
   static std::function<void(const std::string &)> s_onScaledReady;
 
+  // master-pending: колбэки с wxImage (мастер больше не wxBitmap)
+  struct ImagePendingOps {
+    std::vector<LogoImageCallback> callbacks;
+    bool isLoading = false;
+  };
+  // scaled-pending: остаётся на wxBitmap
   struct PendingOps {
     std::vector<LogoCallback> callbacks;
     bool isLoading = false;
   };
 
-  static std::unordered_map<std::string, PendingOps> s_masterPending;
+  static std::unordered_map<std::string, ImagePendingOps> s_masterPending;
   static std::unordered_map<std::string, PendingOps> s_scaledPending;
+
   static const size_t MAX_PENDING_PER_KEY = 32;
 };
 

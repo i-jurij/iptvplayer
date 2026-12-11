@@ -109,7 +109,7 @@ void LogoCache::FailScaledPending(const std::string &sk) {
   }
 }
 
-void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
+void LogoCache::RescaleAsync(const LogoImagePtr &master, const std::string &p,
                              const std::string &c, int w, int h, int scale100,
                              double scaleFactor, LogoCallback cb) {
   PROFILE_SCOPE("LogoCache::RescaleAsync");
@@ -181,28 +181,32 @@ void LogoCache::RescaleAsync(const LogoBitmapPtr &master, const std::string &p,
     return;
   }
 
-  // ConvertToImage() только на UI-потоке: wxBitmap не потокобезопасен
-  // (wxThread docs: "wxBitmap ... explicitly not safe at all in secondary
-  // threads"). В пул уходит готовый wxImage — там только пиксельная математика.
-  wxImage img = master->ConvertToImage();
-  if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
+  // master — уже wxImage, проверяем размеры напрямую. потокобезопасен
+  if (master->GetWidth() <= 1 || master->GetHeight() <= 1) {
     // Невалидный мастер (в т.ч. логотипы-заглушки 1x1): разбираем pending.
     // Прямой cb(nullptr) ЗАПРЕЩЁН — cb уже в pending, FailScaledPending
-    // вызовет его тоже. Двойной вызов ломал бы m_activeLoads в CardsBase
-    // и вызывал бы бессмысленные ретраи в BaseChannelList.
+    // вызовет его тоже.
     FailScaledPending(sk);
     return;
   }
 
   EnsureRescalePoolInitialized();
 
-  // Захват: p, c, cb не нужны (ключи mk/sk посчитаны, ошибки — через
-  // FailScaledPending, успех — через pending). img — move, без копии.
-  s_rescalePool->Enqueue([img = std::move(img), w, h, sk, mk,
-                          scaleFactor]() mutable {
+  // Захват: p, c, cb не нужны. В пул уходит shared_ptr — COW-хэндл.
+  s_rescalePool->Enqueue([master, w, h, sk, mk, scaleFactor]() mutable {
+    // Копия COW: тот же пиксельный буфер, шарится с кэшем мастеров.
+    // Разрешены только rebind-операции (GetSubImage/Rescale — создают новый
+    // буфер) и чтение. In-place мутации по указателю из GetData попортили
+    // бы мастер в кэше — если понадобится, сначала img.Clone().
+    wxImage img = *master;
+    if (!img.IsOk()) {
+      FailScaledPending(sk);
+      return;
+    }
     // Exception-safety: bad_alloc из Rescale/GetSubImage не должен
     // оставить s_scaledPending[sk].isLoading = true навсегда.
     try {
+
       if (img.HasAlpha()) {
         int iw = img.GetWidth(), ih = img.GetHeight();
         int minX = iw, minY = ih, maxX = -1, maxY = -1;
@@ -379,7 +383,7 @@ void LogoCache::GetLogoAsync(const std::string &p, const std::string &c,
   auto mk = MakeMasterKey(p, c);
   auto sk = MakeScaledKey(p, c, w, h, scale100);
 
-  LogoBitmapPtr masterCopy = nullptr;
+  LogoImagePtr masterCopy = nullptr;
   {
     std::lock_guard<std::mutex> lock(s_mutex);
     LogoEntry *e = Cache().Get(mk); // touch (MRU)
@@ -422,7 +426,7 @@ void LogoCache::GetLogoAsync(const std::string &p, const std::string &c,
     return;
   }
 
-  EnsureMaster(p, c, url, [=](LogoBitmapPtr masterPtr) {
+  EnsureMaster(p, c, url, [=](const LogoImagePtr &masterPtr) {
     if (!masterPtr || !masterPtr->IsOk()) {
       if (cb)
         cb(nullptr);

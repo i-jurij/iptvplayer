@@ -24,7 +24,7 @@
 // ============================================================================
 //  SafeCallReady — вызывает callback строго в UI-потоке
 // ============================================================================
-void IconManager::SafeCallReady(IconCallback cb, const wxBitmap &bmp) {
+void IconManager::SafeCallReady(IconCallback cb, const wxImage &bmp) {
   if (!cb || shuttingDown.load())
     return;
 
@@ -180,12 +180,12 @@ std::string IconManager::GetSvgPath(const std::string &playlist,
 // ============================================================================
 void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
   if (!wxTheApp) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -195,7 +195,7 @@ void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
 
     wxTheApp->CallAfter([cb, wxSvg, baseSize]() {
       if (shuttingDown.load()) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
 
@@ -203,17 +203,18 @@ void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
       wxBitmapBundle bundle =
           wxBitmapBundle::FromSVG(svgUtf8.c_str(), baseSize);
       if (!bundle.IsOk()) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
 
-      wxBitmap bmp = bundle.GetBitmap(baseSize);
+      wxImage bmp = bundle.GetBitmap(baseSize).ConvertToImage();
       if (!bmp.IsOk() || bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1) {
-        SafeCallReady(cb, wxNullBitmap);
+        SafeCallReady(cb, wxImage());
         return;
       }
 
       SafeCallReady(cb, bmp);
+
     });
   });
 }
@@ -224,7 +225,7 @@ void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
 void IconManager::DecodePngAsync(const std::vector<unsigned char> &data,
                                  IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -233,20 +234,19 @@ void IconManager::DecodePngAsync(const std::vector<unsigned char> &data,
     wxImage img(stream, wxBITMAP_TYPE_PNG);
 
     if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
-      SafeCallReady(cb, wxNullBitmap);
+      SafeCallReady(cb, wxImage());
       return;
     }
 
     // Safety: ensure wxTheApp exists before calling CallAfter
     if (wxTheApp) {
       wxTheApp->CallAfter([cb, img]() {
-        wxBitmap bmp(img);
-        SafeCallReady(cb, bmp);
+        SafeCallReady(cb, img);
       });
     } else {
-      // GUI not available — return empty result
-      SafeCallReady(cb, wxNullBitmap);
+      SafeCallReady(cb, wxImage());
     }
+
   });
 }
 // ============================================================================
@@ -255,7 +255,7 @@ void IconManager::DecodePngAsync(const std::vector<unsigned char> &data,
 void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
                                   IconCallback cb) {
   if (shuttingDown.load()) {
-    SafeCallReady(cb, wxNullBitmap);
+    SafeCallReady(cb, wxImage());
     return;
   }
 
@@ -263,13 +263,13 @@ void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
     int w = 0, h = 0;
 
     if (!WebPGetInfo(data.data(), data.size(), &w, &h) || w <= 0 || h <= 0) {
-      SafeCallReady(cb, wxNullBitmap);
+      SafeCallReady(cb, wxImage());
       return;
     }
 
     uint8_t *decoded = WebPDecodeRGBA(data.data(), data.size(), &w, &h);
     if (!decoded) {
-      SafeCallReady(cb, wxNullBitmap);
+      SafeCallReady(cb, wxImage());
       return;
     }
 
@@ -289,15 +289,15 @@ void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
 
     if (wxTheApp) {
       wxTheApp->CallAfter([cb, img]() {
-        wxBitmap bmp(img);
-        if (!bmp.IsOk() || bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1)
-          SafeCallReady(cb, wxNullBitmap);
+        if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1)
+          SafeCallReady(cb, wxImage());
         else
-          SafeCallReady(cb, bmp);
+          SafeCallReady(cb, img);
       });
     } else {
-      SafeCallReady(cb, wxNullBitmap);
+      SafeCallReady(cb, wxImage());
     }
+
   });
 }
 
