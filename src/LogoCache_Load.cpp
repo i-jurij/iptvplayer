@@ -88,8 +88,8 @@ void LogoCache::PutMaster(const std::string &p, const std::string &c,
 }
 
 void LogoCache::EnsureMasterAsync(const std::string &p, const std::string &c,
-                                  const std::string &url,
-                                  LogoImageCallback cb) {
+                                  const std::string &url, LogoImageCallback cb,
+                                  int priority) {
   auto mk = MakeMasterKey(p, c);
   bool needLoad = false;
 
@@ -118,40 +118,45 @@ void LogoCache::EnsureMasterAsync(const std::string &p, const std::string &c,
     return;
   }
 
-  IconManager::EnsureIconAsync(p, c, url, [=](const wxImage &master) {
-    LogoImagePtr masterPtr;
-    if (master.IsOk() && master.GetWidth() > 0 && master.GetHeight() > 0)
-      masterPtr = std::make_shared<wxImage>(master);
+  IconManager::EnsureIconAsync(
+      p, c, url,
+      [=](const wxImage &master) {
+        LogoImagePtr masterPtr;
+        if (master.IsOk() && master.GetWidth() > 0 && master.GetHeight() > 0)
+          masterPtr = std::make_shared<wxImage>(master);
 
-    if (masterPtr)
-      PutMaster(p, c, masterPtr);
+        if (masterPtr)
+          PutMaster(p, c, masterPtr);
 
-    std::vector<LogoImageCallback> pendingCallbacks;
+        std::vector<LogoImageCallback> pendingCallbacks;
 
-    {
-      std::lock_guard<std::mutex> lock(s_mutex);
-      auto it = s_masterPending.find(mk);
-      if (it != s_masterPending.end()) {
-        pendingCallbacks.swap(it->second.callbacks);
-        s_masterPending.erase(it);
-      }
-    }
+        {
+          std::lock_guard<std::mutex> lock(s_mutex);
+          auto it = s_masterPending.find(mk);
+          if (it != s_masterPending.end()) {
+            pendingCallbacks.swap(it->second.callbacks);
+            s_masterPending.erase(it);
+          }
+        }
 
-    if (!wxTheApp) {
-      return;
-    }
-    for (auto &pcb : pendingCallbacks) {
-      if (pcb) {
-        auto cb_copy = pcb;
-        auto master_copy = masterPtr;
-        wxTheApp->CallAfter([cb_copy, master_copy]() { cb_copy(master_copy); });
-      }
-    }
-  });
+        if (!wxTheApp) {
+          return;
+        }
+        for (auto &pcb : pendingCallbacks) {
+          if (pcb) {
+            auto cb_copy = pcb;
+            auto master_copy = masterPtr;
+            wxTheApp->CallAfter(
+                [cb_copy, master_copy]() { cb_copy(master_copy); });
+          }
+        }
+      },
+      priority);
 }
 
 void LogoCache::EnsureMaster(const std::string &p, const std::string &c,
-                             const std::string &url, LogoImageCallback cb) {
+                             const std::string &url, LogoImageCallback cb,
+                             int priority) {
   {
     std::lock_guard<std::mutex> lock(s_mutex);
     auto mk = MakeMasterKey(p, c);
@@ -170,7 +175,7 @@ void LogoCache::EnsureMaster(const std::string &p, const std::string &c,
       return;
     }
   }
-  EnsureMasterAsync(p, c, url, cb);
+  EnsureMasterAsync(p, c, url, cb, priority);
 }
 
 // --- Adaptive limits ---

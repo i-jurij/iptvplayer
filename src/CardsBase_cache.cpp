@@ -120,7 +120,7 @@ void CardsBase::RequestLogo(size_t index) {
             m_logoTimer.StartOnce(1);
         });
       },
-      cs);
+      cs, /*priority=*/0); // видимый paint-запрос
 }
 
 void CardsBase::ProcessLogoQueue(wxTimerEvent &) { ProcessLogoQueueImpl(); }
@@ -300,7 +300,8 @@ void CardsBase::ProcessLogoQueueImpl() {
               m_logoTimer.StartOnce(1);
           });
         },
-        cs);
+        cs,
+        task.priority); // 0 видимый/фаворит, 1 warm-up, 2 предиктивный prefetch
   }
 
   // Следующий тик: если очередь не пуста — ждём timer; если пуста — стоп.
@@ -388,7 +389,7 @@ void CardsBase::WarmUpFavorites() {
               MarkCardDirty((int)idx_copy);
             });
           },
-          cs);
+          cs, /*priority=*/1); // warm-up фаворитов: не конкурент видимым
     }
   }
 }

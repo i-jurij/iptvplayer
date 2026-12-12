@@ -365,7 +365,8 @@ void LogoCache::RescaleAsync(const LogoImagePtr &master, const std::string &p,
 // --- Main async API ---
 void LogoCache::GetLogoAsync(const std::string &p, const std::string &c,
                              const std::string &url, int w, int h, int /*dpiY*/,
-                             LogoCallback cb, double scaleFactor) {
+                             LogoCallback cb, double scaleFactor,
+                             int priority) {
   PROFILE_SCOPE("LogoCache::GetLogoAsync");
   if (w <= 0 || h <= 0) {
     if (cb) {
@@ -433,5 +434,5 @@ void LogoCache::GetLogoAsync(const std::string &p, const std::string &c,
       return;
     }
     RescaleAsync(masterPtr, p, c, w, h, scale100, scaleFactor, cb);
-  });
+  }, priority);
 }

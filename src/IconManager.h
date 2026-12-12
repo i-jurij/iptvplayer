@@ -55,7 +55,8 @@ public:
   //
   static void EnsureIconAsync(const std::string &playlist,
                               const std::string &channel,
-                              const std::string &url, IconCallback cb);
+                              const std::string &url, IconCallback cb,
+                              int priority = 0);
 
   // ------------------------------------------------------------------------
   //  ПУТИ К ФАЙЛАМ
@@ -125,12 +126,13 @@ private:
   // Скачивание → ProcessDownloadedIconAsync → decode → bitmap
   static void DownloadAndProcessAsync(const std::string &playlist,
                                       const std::string &channel,
-                                      const std::string &url, IconCallback cb);
+                                      const std::string &url, IconCallback cb,
+                                      int priority);
 
   // Обработка скачанного файла (SVG/PNG/WebP/raster)
   static void ProcessDownloadedIconAsync(const std::vector<unsigned char> &data,
                                          const std::string &finalPathWebP,
-                                         IconCallback cb);
+                                         IconCallback cb, int priority);
 
   // SVG → bitmap
   static void RenderSvgAsync(const std::string &svgText, IconCallback cb);

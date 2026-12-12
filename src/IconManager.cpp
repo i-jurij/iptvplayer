@@ -251,8 +251,9 @@ void IconManager::Shutdown() {
 
 void IconManager::EnsureIconAsync(const std::string &playlist,
                                   const std::string &channel,
-                                  const std::string &url, IconCallback cb) {
-   PROFILE_SCOPE("IconManager::EnsureIconAsync");
+                                  const std::string &url, IconCallback cb,
+                                  int priority) {
+  PROFILE_SCOPE("IconManager::EnsureIconAsync");
 
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxImage());
@@ -264,31 +265,37 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
     return;
   }
 
-  EnqueueTask([playlist, channel, url, cb]() {
-    LoadMasterFromDiskAsync(playlist, channel, [=](const wxImage &bmp) {
-      // --- CASE A: нашли нормальный master ---
-      if (bmp.IsOk() && bmp.GetWidth() > 1 && bmp.GetHeight() > 1) {
-        SafeCallReady(cb, bmp);
-        return;
-      }
+  EnqueueTask(
+      [playlist, channel, url, cb, priority]() {
+        LoadMasterFromDiskAsync(playlist, channel, [=](wxImage bmp) {
+          // --- CASE A: нашли нормальный master ---
+          if (bmp.IsOk() && bmp.GetWidth() > 1 && bmp.GetHeight() > 1) {
+            SafeCallReady(cb, bmp);
+            return;
+          }
 
-      // --- CASE B: файл есть, но логотип пустой (маркер) ---
-      if (bmp.IsOk() && (bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1)) {
-        SafeCallReady(cb, wxImage());
-        return;
-      }
+          // --- CASE B: файл есть, но логотип пустой (маркер) ---
+          if (bmp.IsOk() && (bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1)) {
+            SafeCallReady(cb, wxImage());
+            return;
+          }
 
-      // --- CASE C: файла нет → скачиваем ---
-      DownloadAndProcessAsync(playlist, channel, url, [=](const wxImage &dlBmp) {
-        if (!dlBmp.IsOk() || dlBmp.GetWidth() <= 1 || dlBmp.GetHeight() <= 1) {
-          SafeCallReady(cb, wxImage());
-          return;
-        }
+          // --- CASE C: файла нет → скачиваем ---
+          DownloadAndProcessAsync(
+              playlist, channel, url,
+              [=](const wxImage &dlBmp) {
+                if (!dlBmp.IsOk() || dlBmp.GetWidth() <= 1 ||
+                    dlBmp.GetHeight() <= 1) {
+                  SafeCallReady(cb, wxImage());
+                  return;
+                }
 
-        SafeCallReady(cb, dlBmp);
-      });
-    });
-  });
+                SafeCallReady(cb, dlBmp);
+              },
+              priority + 1);
+        });
+      },
+      priority);
 }
 
 // ============================================================================
@@ -469,145 +476,150 @@ void IconManager::LoadMasterFromDiskAsync(const std::string &playlist,
 
 void IconManager::ProcessDownloadedIconAsync(
     const std::vector<unsigned char> &data, const std::string &finalPathWebP,
-    IconCallback cb) {
+    IconCallback cb, int priority) {
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxImage());
     return;
   }
 
-  EnqueueTask([data, finalPathWebP, cb]() {
-    // -------------------------
-    // 0) Проверка на HTML / битые данные
-    // -------------------------
-    auto isHtml = [&](const std::vector<unsigned char> &d) {
-      if (d.empty())
-        return true;
+  EnqueueTask(
+      [data, finalPathWebP, cb]() {
+        // -------------------------
+        // 0) Проверка на HTML / битые данные
+        // -------------------------
+        auto isHtml = [&](const std::vector<unsigned char> &d) {
+          if (d.empty())
+            return true;
 
-      size_t headLen = std::min<size_t>(d.size(), 512);
-      std::string head((const char *)d.data(), headLen);
-      std::string lower = head;
-      std::transform(lower.begin(), lower.end(), lower.begin(),
-                     [](unsigned char c) { return std::tolower(c); });
+          size_t headLen = std::min<size_t>(d.size(), 512);
+          std::string head((const char *)d.data(), headLen);
+          std::string lower = head;
+          std::transform(lower.begin(), lower.end(), lower.begin(),
+                         [](unsigned char c) { return std::tolower(c); });
 
-      return lower.find("<html") != std::string::npos ||
-             lower.find("<!doctype") != std::string::npos ||
-             lower.find("<script") != std::string::npos ||
-             lower.find("error") != std::string::npos ||
-             lower.find("not found") != std::string::npos ||
-             lower.find("404") != std::string::npos;
-    };
+          return lower.find("<html") != std::string::npos ||
+                 lower.find("<!doctype") != std::string::npos ||
+                 lower.find("<script") != std::string::npos ||
+                 lower.find("error") != std::string::npos ||
+                 lower.find("not found") != std::string::npos ||
+                 lower.find("404") != std::string::npos;
+        };
 
-    if (isHtml(data)) {
-      SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
-      return;
-    }
+        if (isHtml(data)) {
+          SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
+          return;
+        }
 
-    // -------------------------
-    // Пути
-    // -------------------------
-    wxString webpPath = wxString::FromUTF8(finalPathWebP);
-    wxString basePath = webpPath.BeforeLast('.');
-    wxString svgPath = basePath + ".svg";
-    wxString pngPath = basePath + ".png";
+        // -------------------------
+        // Пути
+        // -------------------------
+        wxString webpPath = wxString::FromUTF8(finalPathWebP);
+        wxString basePath = webpPath.BeforeLast('.');
+        wxString svgPath = basePath + ".svg";
+        wxString pngPath = basePath + ".png";
 
-    // -------------------------
-    // 1) SVG
-    // -------------------------
-    {
-      std::string head((const char *)data.data(),
-                       std::min<size_t>(data.size(), 1024));
-      std::string lower = head;
-      std::transform(lower.begin(), lower.end(), lower.begin(),
-                     [](unsigned char c) { return std::tolower(c); });
-
-      if (lower.find("<svg") != std::string::npos) {
-
-        // сохраняем SVG как есть
+        // -------------------------
+        // 1) SVG
+        // -------------------------
         {
-          wxFFile f(svgPath, "wb");
-          if (f.IsOpened())
-            f.Write(data.data(), data.size());
+          std::string head((const char *)data.data(),
+                           std::min<size_t>(data.size(), 1024));
+          std::string lower = head;
+          std::transform(lower.begin(), lower.end(), lower.begin(),
+                         [](unsigned char c) { return std::tolower(c); });
+
+          if (lower.find("<svg") != std::string::npos) {
+
+            // сохраняем SVG как есть
+            {
+              wxFFile f(svgPath, "wb");
+              if (f.IsOpened())
+                f.Write(data.data(), data.size());
+            }
+
+            // рендерим SVG → bitmap
+            RenderSvgAsync(std::string((const char *)data.data(), data.size()),
+                           cb);
+            return;
+          }
         }
 
-        // рендерим SVG → bitmap
-        RenderSvgAsync(std::string((const char *)data.data(), data.size()), cb);
-        return;
-      }
-    }
+        // -------------------------
+        // 2) WebP
+        // -------------------------
+        if (data.size() >= 12 && data[0] == 'R' && data[1] == 'I' &&
+            data[2] == 'F' && data[3] == 'F' && data[8] == 'W' &&
+            data[9] == 'E' && data[10] == 'B' && data[11] == 'P') {
+          // сохраняем WebP как есть
+          {
+            wxFFile f(webpPath, "wb");
+            if (f.IsOpened())
+              f.Write(data.data(), data.size());
+          }
 
-    // -------------------------
-    // 2) WebP
-    // -------------------------
-    if (data.size() >= 12 && data[0] == 'R' && data[1] == 'I' &&
-        data[2] == 'F' && data[3] == 'F' && data[8] == 'W' && data[9] == 'E' &&
-        data[10] == 'B' && data[11] == 'P') {
-      // сохраняем WebP как есть
-      {
-        wxFFile f(webpPath, "wb");
-        if (f.IsOpened())
-          f.Write(data.data(), data.size());
-      }
+          // декодируем
+          DecodeWebpAsync(data, cb);
+          return;
+        }
 
-      // декодируем
-      DecodeWebpAsync(data, cb);
-      return;
-    }
+        // -------------------------
+        // 3) PNG
+        // -------------------------
+        if (data.size() >= 8 && data[0] == 0x89 && data[1] == 'P' &&
+            data[2] == 'N' && data[3] == 'G') {
+          // сохраняем PNG как есть
+          {
+            wxFFile f(pngPath, "wb");
+            if (f.IsOpened())
+              f.Write(data.data(), data.size());
+          }
 
-    // -------------------------
-    // 3) PNG
-    // -------------------------
-    if (data.size() >= 8 && data[0] == 0x89 && data[1] == 'P' &&
-        data[2] == 'N' && data[3] == 'G') {
-      // сохраняем PNG как есть
-      {
-        wxFFile f(pngPath, "wb");
-        if (f.IsOpened())
-          f.Write(data.data(), data.size());
-      }
+          DecodePngAsync(data, cb);
+          return;
+        }
 
-      DecodePngAsync(data, cb);
-      return;
-    }
-
-    // -------------------------
-    // 4) Raster (JPEG, BMP, GIF, etc.)
-    // -------------------------
-    {
-      wxMemoryInputStream stream(data.data(), data.size());
-      wxImage img(stream);
-
-      if (img.IsOk()) {
-        // сохраняем как PNG (оригинал)
-        wxMemoryOutputStream out;
-        img.SaveFile(out, wxBITMAP_TYPE_PNG);
-
-        size_t sz = out.GetSize();
-        std::vector<unsigned char> pngBuf(sz);
-        out.CopyTo(pngBuf.data(), sz);
-
+        // -------------------------
+        // 4) Raster (JPEG, BMP, GIF, etc.)
+        // -------------------------
         {
-          wxFFile f(pngPath, "wb");
-          if (f.IsOpened())
-            f.Write(pngBuf.data(), pngBuf.size());
+          wxMemoryInputStream stream(data.data(), data.size());
+          wxImage img(stream);
+
+          if (img.IsOk()) {
+            // сохраняем как PNG (оригинал)
+            wxMemoryOutputStream out;
+            img.SaveFile(out, wxBITMAP_TYPE_PNG);
+
+            size_t sz = out.GetSize();
+            std::vector<unsigned char> pngBuf(sz);
+            out.CopyTo(pngBuf.data(), sz);
+
+            {
+              wxFFile f(pngPath, "wb");
+              if (f.IsOpened())
+                f.Write(pngBuf.data(), pngBuf.size());
+            }
+
+            if (wxTheApp) {
+              wxTheApp->CallAfter([cb, img = std::move(img)]() {
+                SafeCallReady(cb,
+                              img); // без wxBitmap bmp(img): конверсия не нужна
+              });
+            } else {
+              SafeCallReady(cb, wxImage());
+            }
+            return;
+          }
         }
 
-        if (wxTheApp) {
-          wxTheApp->CallAfter([cb, img = std::move(img)]() {
-            SafeCallReady(cb, img); // без wxBitmap bmp(img): конверсия не нужна
-          });
-        } else {
-          SafeCallReady(cb, wxImage());
-        }
-        return;
-      }
-    }
-
-    // -------------------------
-    // 5) Unknown format → fallback
-    // -------------------------
-    SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
-  });
+        // -------------------------
+        // 5) Unknown format → fallback
+        // -------------------------
+        SaveErrorMarkerAsync(finalPathWebP, IconErrorType::Permanent, cb);
+      },
+      priority);
 }
+
 // ============================================================================
 //  Утилиты для retry-маркеров
 // ============================================================================
@@ -830,7 +842,7 @@ void IconManager::SaveNoLogoMarkerAsync(const std::string &pathWebP,
 void IconManager::DownloadAndProcessAsync(const std::string &playlist,
                                           const std::string &channel,
                                           const std::string &url,
-                                          IconCallback cb) {
+                                          IconCallback cb, int priority) {
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxImage());
     return;
@@ -841,7 +853,7 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
       basePath.substr(0, basePath.size() - 5) + ".marker";
 
   EnqueueTask(
-      [playlist, channel, url, cb, basePath, markerPath]() {
+      [playlist, channel, url, cb, basePath, markerPath, priority]() {
         // --- 1. Проверяем permanent маркер ---
         {
           const uint64_t epoch = MarkerIndexGetEpoch();
@@ -874,27 +886,27 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
 
         // --- 3. Обрабатываем скачанное ---
         ProcessDownloadedIconAsync(
-            buffer, basePath, [cb, markerPath](const wxImage &bmp) {
-              if (!bmp.IsOk()) {
-                // декодирование не удалось → создаём маркер
-                WritePermanentMarkerNow(markerPath);
-                SafeCallReady(cb, wxImage());
-                return;
-              }
+            buffer, basePath,
+            [cb, markerPath](const wxImage &bmp) {
+          if (!bmp.IsOk()) {
+            // декодирование не удалось → создаём маркер
+            WritePermanentMarkerNow(markerPath);
+            SafeCallReady(cb, wxImage());
+            return;
+          }
 
-              // Успех → чистим retry-маркеры: счётчик должен начинаться
-              // с нуля при следующей сетевой ошибке. Арифметика: markerPath
-              // заканчивается на ".marker" (7 символов) — base = путь без него.
-              const std::string base =
-                  markerPath.substr(0, markerPath.size() - 7);
-              RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
-              RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
-              MarkerIndexEraseByPath(markerPath);
+          // Успех → чистим retry-маркеры: счётчик должен начинаться
+          // с нуля при следующей сетевой ошибке. Арифметика: markerPath
+          // заканчивается на ".marker" (7 символов) — base = путь без него.
+          const std::string base = markerPath.substr(0, markerPath.size() - 7);
+          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.retry"));
+          RemoveFileIfExists(wxString::FromUTF8(base + ".marker.5xx"));
+          MarkerIndexEraseByPath(markerPath);
 
-              SafeCallReady(cb, bmp);
-            });
+          SafeCallReady(cb, bmp);
+            }, priority);
       },
-      1, true); // сеть: низкий приоритет + лимит параллельных curl
+      priority, true); // сеть: низкий приоритет + лимит параллельных curl
 }
 
 std::pair<bool, IconErrorType> IconManager::DownloadIconToBuffer(

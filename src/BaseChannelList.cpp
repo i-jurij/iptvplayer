@@ -829,7 +829,7 @@ void BaseChannelList::processLoadQueue() {
             list->ScheduleProcessLoadQueue();
           });
         },
-        cs);
+        cs, qi.priority);
   }
 
   m_processing.store(false);

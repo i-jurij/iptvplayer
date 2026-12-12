@@ -42,7 +42,7 @@ public:
   static void GetLogoAsync(const std::string &playlist,
                            const std::string &channel, const std::string &url,
                            int targetW, int targetH, int dpiY, LogoCallback cb,
-                           double scaleFactor = 1.0);
+                           double scaleFactor = 1.0, int priority = 0);
 
   static bool HasMaster(const std::string &playlist,
                         const std::string &channel);
@@ -52,7 +52,7 @@ public:
 
   static void EnsureMaster(const std::string &playlist,
                            const std::string &channel, const std::string &url,
-                           LogoImageCallback cb = nullptr);
+                           LogoImageCallback cb = nullptr, int priority = 0);
 
   static void ClearScaled();
   static void ClearAll();
@@ -136,7 +136,8 @@ private:
 
   static void EnsureMasterAsync(const std::string &playlist,
                                 const std::string &channel,
-                                const std::string &url, LogoImageCallback cb);
+                                const std::string &url, LogoImageCallback cb,
+                                int priority);
 
   // --- Структуры ---
   struct LogoEntry {
