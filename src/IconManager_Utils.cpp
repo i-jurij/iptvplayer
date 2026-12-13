@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <new>
 #include <set>
 
 // ============================================================================
@@ -176,9 +177,11 @@ std::string IconManager::GetSvgPath(const std::string &playlist,
 }
 
 // ============================================================================
-//  RenderSvgAsync — рендер SVG в bitmap (оригинальный размер)
+//  RenderSvgOnUiThread — рендер SVG + доставка в UI через CallAfter.
+//  Вызывается из worker-задачи; своих задач не ставит.
 // ============================================================================
-void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
+void IconManager::RenderSvgOnUiThread(const std::string &svgText,
+                                      IconCallback cb) {
   if (shuttingDown.load()) {
     SafeCallReady(cb, wxImage());
     return;
@@ -189,116 +192,84 @@ void IconManager::RenderSvgAsync(const std::string &svgText, IconCallback cb) {
     return;
   }
 
-  EnqueueTask([svgText, cb]() {
-    wxString wxSvg = wxString::FromUTF8(svgText);
-    const wxSize baseSize(256, 256);
+  wxString wxSvg = wxString::FromUTF8(svgText);
+  const wxSize baseSize(256, 256);
 
-    wxTheApp->CallAfter([cb, wxSvg, baseSize]() {
-      if (shuttingDown.load()) {
-        SafeCallReady(cb, wxImage());
-        return;
-      }
+  wxTheApp->CallAfter([cb, wxSvg, baseSize]() {
+    if (shuttingDown.load()) {
+      SafeCallReady(cb, wxImage());
+      return;
+    }
 
-      std::string svgUtf8(wxSvg.ToUTF8().data());
-      wxBitmapBundle bundle =
-          wxBitmapBundle::FromSVG(svgUtf8.c_str(), baseSize);
-      if (!bundle.IsOk()) {
-        SafeCallReady(cb, wxImage());
-        return;
-      }
+    std::string svgUtf8(wxSvg.ToUTF8().data());
+    wxBitmapBundle bundle = wxBitmapBundle::FromSVG(svgUtf8.c_str(), baseSize);
+    if (!bundle.IsOk()) {
+      SafeCallReady(cb, wxImage());
+      return;
+    }
 
-      wxImage bmp = bundle.GetBitmap(baseSize).ConvertToImage();
-      if (!bmp.IsOk() || bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1) {
-        SafeCallReady(cb, wxImage());
-        return;
-      }
+    wxImage bmp = bundle.GetBitmap(baseSize).ConvertToImage();
+    if (!bmp.IsOk() || bmp.GetWidth() <= 1 || bmp.GetHeight() <= 1) {
+      SafeCallReady(cb, wxImage());
+      return;
+    }
 
-      SafeCallReady(cb, bmp);
-
-    });
+    SafeCallReady(cb, bmp);
   });
 }
 
 // ============================================================================
-//  DecodePngAsync — декод PNG из памяти → bitmap
+//  DecodePngData — синхронный декод PNG из памяти → wxImage
 // ============================================================================
-void IconManager::DecodePngAsync(const std::vector<unsigned char> &data,
-                                 IconCallback cb) {
-  if (shuttingDown.load()) {
-    SafeCallReady(cb, wxImage());
-    return;
-  }
+wxImage IconManager::DecodePngData(const std::vector<unsigned char> &data) {
+  wxMemoryInputStream stream(data.data(), data.size());
+  wxImage img(stream, wxBITMAP_TYPE_PNG);
 
-  EnqueueTask([data, cb]() {
-    wxMemoryInputStream stream(data.data(), data.size());
-    wxImage img(stream, wxBITMAP_TYPE_PNG);
-
-    if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1) {
-      SafeCallReady(cb, wxImage());
-      return;
-    }
-
-    // Safety: ensure wxTheApp exists before calling CallAfter
-    if (wxTheApp) {
-      wxTheApp->CallAfter([cb, img]() {
-        SafeCallReady(cb, img);
-      });
-    } else {
-      SafeCallReady(cb, wxImage());
-    }
-
-  });
+  if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1)
+    return wxImage();
+  return img;
 }
 // ============================================================================
-//  DecodeWebpAsync — декод WebP из памяти → bitmap
+//  DecodeWebpData — синхронный декод WebP из памяти → wxImage
 // ============================================================================
-void IconManager::DecodeWebpAsync(const std::vector<unsigned char> &data,
-                                  IconCallback cb) {
-  if (shuttingDown.load()) {
-    SafeCallReady(cb, wxImage());
-    return;
-  }
+wxImage IconManager::DecodeWebpData(const std::vector<unsigned char> &data) {
+  int w = 0, h = 0;
 
-  EnqueueTask([data, cb]() {
-    int w = 0, h = 0;
+  if (!WebPGetInfo(data.data(), data.size(), &w, &h) || w <= 0 || h <= 0)
+    return wxImage();
 
-    if (!WebPGetInfo(data.data(), data.size(), &w, &h) || w <= 0 || h <= 0) {
-      SafeCallReady(cb, wxImage());
-      return;
-    }
+  uint8_t *decoded = WebPDecodeRGBA(data.data(), data.size(), &w, &h);
+  if (!decoded)
+    return wxImage();
 
-    uint8_t *decoded = WebPDecodeRGBA(data.data(), data.size(), &w, &h);
-    if (!decoded) {
-      SafeCallReady(cb, wxImage());
-      return;
-    }
-
-    wxImage img(w, h);
-    unsigned char *rgb = img.GetData();
-    unsigned char *alpha = new unsigned char[w * h];
-
-    for (int i = 0; i < w * h; ++i) {
-      rgb[i * 3 + 0] = decoded[i * 4 + 0];
-      rgb[i * 3 + 1] = decoded[i * 4 + 1];
-      rgb[i * 3 + 2] = decoded[i * 4 + 2];
-      alpha[i] = decoded[i * 4 + 3];
-    }
-
-    img.SetAlpha(alpha, true);
+  wxImage img(w, h);
+  unsigned char *rgb = img.GetData();
+  if (!rgb) {
+    // OOM: wxImage не выделил пиксельный буфер — GetData() вернул nullptr,
+    // цикл ниже упал бы по нулевому указателю до проверки IsOk().
     WebPFree(decoded);
+    return wxImage();
+  }
+  unsigned char *alpha =
+      new (std::nothrow) unsigned char[w * h];
+  if (!alpha) {
+    WebPFree(decoded);
+    return wxImage();
+  }
 
-    if (wxTheApp) {
-      wxTheApp->CallAfter([cb, img]() {
-        if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1)
-          SafeCallReady(cb, wxImage());
-        else
-          SafeCallReady(cb, img);
-      });
-    } else {
-      SafeCallReady(cb, wxImage());
-    }
+  for (int i = 0; i < w * h; ++i) {
+    rgb[i * 3 + 0] = decoded[i * 4 + 0];
+    rgb[i * 3 + 1] = decoded[i * 4 + 1];
+    rgb[i * 3 + 2] = decoded[i * 4 + 2];
+    alpha[i] = decoded[i * 4 + 3];
+  }
 
-  });
+  img.SetAlpha(alpha, true);
+  WebPFree(decoded);
+
+  if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1)
+    return wxImage();
+  return img;
 }
 
 // ============================================================================

@@ -118,10 +118,16 @@ private:
   static std::pair<bool, IconErrorType> DownloadIconToBuffer(
       const std::string &url, std::vector<unsigned char> &buffer);
 
-  // Чтение master-файла с диска (SVG/PNG/WebP) → bitmap
-  static void LoadMasterFromDiskAsync(const std::string &playlist,
-                                      const std::string &channel,
-                                      IconCallback cb);
+  // Чтение master-файла с диска (SVG/PNG/WebP) → wxImage.
+  // Выполняется ВНУТРИ worker-задачи EnsureIconAsync — своих задач не ставит.
+  // Пустой wxImage = «декодировать не удалось».
+  // SVG-рендер асинхронен: ветка доставляет результат сама через cb
+  // (RenderSvgOnUiThread → SafeCallReady) и выставляет asyncStarted=true.
+  // Вызвавший при asyncStarted=true не делает ничего: ни CASE A/B/C,
+  // ни повторного вызова cb.
+  static wxImage LoadMasterFromDisk(const std::string &playlist,
+                                    const std::string &channel,
+                                    IconCallback cb, bool &asyncStarted);
 
   // Скачивание → ProcessDownloadedIconAsync → decode → bitmap
   static void DownloadAndProcessAsync(const std::string &playlist,
@@ -134,16 +140,14 @@ private:
                                          const std::string &finalPathWebP,
                                          IconCallback cb, int priority);
 
-  // SVG → bitmap
-  static void RenderSvgAsync(const std::string &svgText, IconCallback cb);
+  // SVG: рендер + доставка через CallAfter. Вызывается из worker-задачи,
+  // своих задач не ставит.
+  static void RenderSvgOnUiThread(const std::string &svgText, IconCallback cb);
 
-  // PNG → bitmap
-  static void DecodePngAsync(const std::vector<unsigned char> &data,
-                             IconCallback cb);
-
-  // WebP → bitmap
-  static void DecodeWebpAsync(const std::vector<unsigned char> &data,
-                              IconCallback cb);
+  // Синхронные декодеры из памяти. Пустой wxImage = «декодировать
+  // не удалось». Доставку результата делает вызывающий.
+  static wxImage DecodePngData(const std::vector<unsigned char> &data);
+  static wxImage DecodeWebpData(const std::vector<unsigned char> &data);
 
   // fallback (1×1 прозрачный PNG)
   static void SaveNoLogoMarkerAsync(const std::string &pathWebP,
