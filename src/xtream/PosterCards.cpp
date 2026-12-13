@@ -747,10 +747,6 @@ void PosterCards::SetTotalCount(size_t total) {
 }
 
 void PosterCards::OnNearBottom() {
-  LOG_DEBUG("PosterCards::OnNearBottom: loaded=%zu total=%zu more=%d "
-            "inFlight=%d cb=%d",
-            m_channels.size(), m_totalCount, m_lastFetchHadMore ? 1 : 0,
-            m_loadMoreInFlight ? 1 : 0, m_loadMoreCallback ? 1 : 0);
   if (!m_loadMoreCallback || m_loadMoreInFlight)
     return;
   // Gate: the panel says whether the LAST fetched page was a full page.

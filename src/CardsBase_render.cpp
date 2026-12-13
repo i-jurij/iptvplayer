@@ -180,12 +180,24 @@ wxBitmap CardsBase::GetScaledStar(const wxBitmap &star, int sizeDip) {
   if (!star.IsOk())
     return wxBitmap();
 
+  const int cs100 = (int)std::round(m_contentScale * 100.0);
+  ScaledStarKey key{star.GetRefData(), sizeDip, cs100};
+
+  auto it = m_scaledStarCache.find(key);
+  if (it != m_scaledStarCache.end())
+    return it->second;
+
   double cs = m_contentScale;
   int sizePhys = std::max(1, (int)std::round(sizeDip * cs));
   wxImage img = star.ConvertToImage();
   img.Rescale(sizePhys, sizePhys, wxIMAGE_QUALITY_HIGH);
   wxBitmap bmp(img);
   bmp.SetScaleFactor(cs); // логический размер = sizeDip
+
+  // emplace вместо operator[]: не создаёт пустую запись с дефолтным
+  // wxBitmap и последующим присваиванием — одна вставка вместо двух
+  // операций над refcount.
+  m_scaledStarCache.emplace(key, std::move(bmp));
   return bmp;
 }
 

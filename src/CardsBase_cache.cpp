@@ -496,6 +496,7 @@ void CardsBase::ClearAllCaches(bool clearTextLayout) {
     // ClearAllCaches всегда чистит tile-кэш полностью — это осознанная
     // полная очистка для SetChannelsBase / Teardown / ApplyLogosState.
     m_tileCache.Clear();
+    m_scaledStarCache.clear();
 
     m_scaledKeyToIndices.clear();
     m_dirtyCards.clear();

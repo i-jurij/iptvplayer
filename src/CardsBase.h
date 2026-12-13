@@ -228,7 +228,34 @@ protected:
   // --- DPI & Layout ---
   bool IsBitmapNonEmpty(const wxBitmap &bmp);
 
-  // Cache: normalized DPI -> LayoutInfo (thread-safe)
+  // Кеш отмасштабированных звёзд. Ключ — (refdata star, sizeDip, cs×100).
+  // Потребители: ChannelCards::GetStarBitmap (isFav ? m_favFilled :
+  // m_favOutline) и FavoritesCards::GetStarBitmap (m_favFilled) — оба
+  // возвращают члены класса, созданные один раз в конструкторе, поэтому
+  // RefData стабилен на весь срок контрола, коллизий нет. COW-копии делят
+  // тот же RefData — ключ по GetRefData() корректен.
+  // PosterCards::GetStarBitmap возвращает пустой wxBitmap и в кеш не
+  // попадает (guard IsOk() в RenderTile стоит до обращения к кешу).
+  // Звёзд 2-4 варианта × несколько масштабов — кеш не растёт. Очищается
+  // в UpdateLayout (смена cardW/cs) и ClearAllCaches. Только UI-поток.
+  struct ScaledStarKey {
+    const void *data;
+    int sizeDip;
+    int cs100;
+    bool operator==(const ScaledStarKey &o) const {
+      return data == o.data && sizeDip == o.sizeDip && cs100 == o.cs100;
+    }
+  };
+  struct ScaledStarKeyHash {
+    size_t operator()(const ScaledStarKey &k) const {
+      return std::hash<const void *>{}(k.data) ^
+             (std::hash<int>{}(k.sizeDip) << 1) ^
+             (std::hash<int>{}(k.cs100) << 2);
+    }
+  };
+  std::unordered_map<ScaledStarKey, wxBitmap, ScaledStarKeyHash>
+      m_scaledStarCache;
+
   wxBitmap GetScaledStar(const wxBitmap &star, int size);
   // Text cache: truncated fallback labels, keyed by (group + "_" + m_logoW).
   // UI-thread only (no per-call lock); Clear() under m_cacheMutex for
