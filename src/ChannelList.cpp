@@ -269,12 +269,18 @@ void ChannelList::loadChannelsAsync(const std::vector<Channel> &channels,
               // LOG_DEBUG("AppendChannels called winId=%d appended=%zu", winId,
               //         copyBatch.size());
 
-              chList->m_lastTopRow = 0;
-              chList->m_lastVisibleCount = 0;
-
+              // НЕ сбрасываем m_lastTopRow/m_lastVisibleCount: append
+              // только добавляет строки в конец, прежний top валиден.
+              // Обнуление ломало гард от мусорного top после Reset.
               chList->RestoreTopVisibleRow(prevTopRow);
+              chList->NoteAppendApplied();
 
-              int topInt = chList->GetTopVisibleRow();
+              // GetTopVisibleRow() после Reset может вернуть мусорный top
+              // (RestoreTopVisibleRow асинхронен, EnsureVisible ещё не
+              // доехал) — inline-цикл тогда заэнкьюит phantom-строки
+              // вокруг N/2 как prio-0 мимо гарда HandleVisibleRangeChange.
+              // prevTopRow известен точно — используем его.
+              int topInt = prevTopRow;
               int visibleInt = chList->GetCountPerPage();
               size_t top = (topInt > 0) ? static_cast<size_t>(topInt) : 0;
               size_t visible =
@@ -283,11 +289,16 @@ void ChannelList::loadChannelsAsync(const std::vector<Channel> &channels,
 
               size_t visibleEnd = std::min(modelCount, top + visible);
 
+              // kPrefetchCount=500 — потолок для background worker, не
+              // для inline-append на старте. Append вызывается на
+              // loadChannelsAsync: 451+ канал × 500 prefetch = 465 строк
+              // в m_loadQueue (см. cold.log LOGO-ENQ row=50..514).
+              // На старте 2 экрана достаточно — background worker
+              // (StartBackgroundPrefetch) догрузит остальное постепенно.
+              // Бонус: inline-цикл с sleep(20ms) на UI-потоке сожмётся
+              // с 3 итераций до 1 — уйдёт микро-джанк на аппенд-батч.
               size_t effectivePrefetch =
-                  std::min(BaseChannelList::kPrefetchCount, modelCount);
-              effectivePrefetch =
-                  std::min(effectivePrefetch,
-                           chList->m_maxTotalPending / 4 + (size_t)50);
+                  std::min<size_t>(visible * 2, modelCount);
 
               size_t prefetchEnd =
                   std::min(modelCount, visibleEnd + effectivePrefetch);

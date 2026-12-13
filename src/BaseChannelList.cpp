@@ -27,7 +27,13 @@ using namespace std::chrono_literals;
 
 // ---------------------------------------------------------------------------
 // Configurable constants
-static constexpr uint64_t kPendingStalledMs = 1500;
+// ---------------------------------------------------------------------------
+
+// Watchdog спасает только потерянные колбэки; порог выше
+// худшего случая ЖИВОЙ загрузки: ожидание curl-слота + curl TIMEOUT 8 с +
+// декод. 12 с = 8 с curl + запас на ожидание слота и декод;
+// потерянный колбэк детектируется не позже ~12,7 с (шаг таймера 700 мс).
+static constexpr uint64_t kPendingStalledMs = 12000;
 static constexpr int kPendingWatchdogIntervalMs = 700;
 // Порог большого прыжка в экранах и минимальный пол в строках: прыжок
 // дальше этого чистит очередь — промежуточные строки не нужны. Порог в
@@ -39,11 +45,12 @@ static constexpr size_t kLargeJumpMinRows = 30;
 // Стартовый префетч в экранах (индустриальная норма 3–5 экранов вперёд):
 // спроси у Visible-экрана, а не у фиксированного числа строк. Ярусовые
 // значения из Utils_Perf остаются потолками.
-static constexpr size_t kPrefetchScreens = 5;
+static constexpr size_t kPrefetchScreens = 3;
 static constexpr size_t kPrefetchMinRows = 30;
 
 // ---------------------------------------------------------------------------
 // Logging control
+// ---------------------------------------------------------------------------
 static std::atomic<bool> s_verboseBaseList{false};
 static std::atomic<uint32_t> s_baseLogCounter{0};
 static constexpr uint32_t SAMPLE_N_BASE = 500;
@@ -57,6 +64,7 @@ static inline bool ShouldLogBase() {
 
 // ---------------------------------------------------------------------------
 // Helper: current monotonic ms
+// ---------------------------------------------------------------------------
 static inline uint64_t NowMs() {
   return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -65,6 +73,7 @@ static inline uint64_t NowMs() {
 
 // ---------------------------------------------------------------------------
 // Inline favorite star renderer
+// ---------------------------------------------------------------------------
 class InlineFavoriteStarRenderer : public wxDataViewCustomRenderer {
 public:
   InlineFavoriteStarRenderer(wxBitmap filled, wxBitmap outline,
@@ -130,6 +139,7 @@ private:
 
 // ---------------------------------------------------------------------------
 // Helper: extract host from URL
+// ---------------------------------------------------------------------------
 static std::string ExtractHostSimple(const std::string &url) {
   size_t pos = url.find("://");
   size_t start = (pos == std::string::npos) ? 0 : pos + 3;
@@ -164,7 +174,7 @@ BaseChannelList::BaseChannelList(wxWindow *parent, wxWindowID id)
     });
   });
 
-  m_favIconFilled  = CreateFilledStarIcon(wxSize(128, 128));
+  m_favIconFilled = CreateFilledStarIcon(wxSize(128, 128));
   m_favIconOutline = CreateOutlineStarIcon(wxSize(128, 128));
 
   InitColumns();
@@ -348,9 +358,9 @@ void BaseChannelList::LoadChannels(const std::vector<Channel> &channels,
   // Стартовый префетч: 5 экранов от видимой зоны. Ярусовый basePrefetch
   // и бюджет очереди — потолки поверх экранной нормы.
   size_t prefetchLimit = std::min(m_dynamicPrefetch.load(), modelCount);
-  prefetchLimit = std::min(
-      prefetchLimit,
-      std::max<size_t>(visible * kPrefetchScreens, kPrefetchMinRows));
+  prefetchLimit =
+      std::min(prefetchLimit,
+               std::max<size_t>(visible * kPrefetchScreens, kPrefetchMinRows));
   prefetchLimit = std::min(prefetchLimit, m_maxTotalPending / 4 + (size_t)50);
 
   size_t visibleEnd = std::min(modelCount, top + visible);
@@ -531,6 +541,24 @@ void BaseChannelList::HandleVisibleRangeChange() {
       visibleCount = 50;
   }
 
+  // AppendChannels → Reset модели выставляет top в N/2. В окне append
+  // (300 мс) первый прыжок > 2 экранов — почти наверняка артефакт Reset.
+  // Гард one-shot: глотает только первый такой прыжок. Restore от
+  // EnsureVisible (dist = |prev - N/2|) проходит штатно и делает
+  // enqueue видимой зоны. End/PageDown в окне работают, если мусорный
+  // idle уже сгорел флаг; иначе — после 300 мс или повторного скролла.
+  if (m_lastVisibleCount > 0 && NowMs() - m_lastAppendMs.load() < 300) {
+    size_t dist = (newTop > m_lastTopRow) ? (newTop - m_lastTopRow)
+                                          : (m_lastTopRow - newTop);
+    if (dist > visibleCount * 2 && !m_appendGuardUsed.exchange(true)) {
+      if (ShouldLogBase())
+        LOG_DEBUG("LOGO-SKIP-APPEND newTop=%zu prev=%zu dist=%zu", newTop,
+                  m_lastTopRow, dist);
+      m_lastTopRow = newTop;
+      return;
+    }
+  }
+
   size_t rangeAbove = visibleCount;
   size_t rangeBelow = visibleCount;
 
@@ -547,11 +575,14 @@ void BaseChannelList::HandleVisibleRangeChange() {
     m_loadQueue.clear();
     m_queuedKeys.clear();
     m_pendingLogoLoads.clear();
-    // Известный риск (существовал и до правки): очистка pending при живых
-    // in-flight загрузках даст повторный GetLogoAsync при быстром возврате
-    // назад. Отменять in-flight нельзя, поэтому здесь это не лечится —
+    // Известный риск: очистка pending при живых in-flight загрузках
+    // даст повторный GetLogoAsync при быстром возврате назад.
+    // Отменять in-flight нельзя, поэтому здесь это не лечится —
     // порог подобран так, чтобы чистка случалась только при реальном
     // прыжке, а не при подрагивании.
+    if (ShouldLogBase())
+      LOG_DEBUG("LOGO-JUMP-CLEAR dist=%zu threshold=%zu q=%zu", jumpDist,
+                jumpThreshold, m_loadQueue.size());
   }
 
   for (size_t row = start; row < end; ++row) {
@@ -591,8 +622,37 @@ void BaseChannelList::EnqueueRowLoad(size_t row, bool highPriority) {
     if (m_pendingLogoLoads.count(key))
       return;
 
-    if (m_queuedKeys.count(key))
+    if (m_queuedKeys.count(key)) {
+      // Уже в очереди. Если строка стала видимой, а стоит как prefetch —
+      // продвигаем в голову: дедуп не даёт пере-поставить её с prio 0,
+      // без промоции она стартует последней, позади prefetch-хвоста.
+      // Поля (enqueueTs, retryCount, modelVer) сохраняем: та же загрузка,
+      // waitMs в логах остаётся честным полным ожиданием.
+      if (highPriority) {
+        for (auto it2 = m_loadQueue.begin(); it2 != m_loadQueue.end();
+             ++it2) {
+          if (it2->row == row && it2->priority != 0) {
+            QueueItem promoted = *it2;
+            promoted.priority = 0;
+            m_loadQueue.erase(it2);
+            // Insert перед первым prefetch — та же причина, что в
+            // основном enqueue: push_front разворачивает порядок.
+            auto insertPos = std::find_if(
+                m_loadQueue.begin(), m_loadQueue.end(),
+                [](const QueueItem &q) { return q.priority > 0; });
+            m_loadQueue.insert(insertPos, promoted);
+            break;
+          }
+        }
+        // Фикс латентного бага: старый комментарий утверждал, что
+        // Schedule вызовется в конце EnqueueRowLoad, но промоушен
+        // сидит внутри if (m_queuedKeys.count) → return; — до конца
+        // функции управление не доходило. Промоушен работал только
+        // за счёт соседних enqueue'ей в том же HandleVisibleRangeChange.
+        ScheduleProcessLoadQueue();
+      }
       return;
+    }
 
     if (LogoCache::GetCachedBitmapPtr(key)) {
       GetModel()->UpdateRowByName(ch.getPlaylistName(), ch.getName());
@@ -607,8 +667,8 @@ void BaseChannelList::EnqueueRowLoad(size_t row, bool highPriority) {
       if (!m_loadQueue.empty()) {
         const QueueItem &back = m_loadQueue.back();
         std::string qkey = m_model->MakeCacheKeyForRow((unsigned int)back.row);
-    m_queuedKeys.erase(qkey);
-    m_loadQueue.pop_back();
+        m_queuedKeys.erase(qkey);
+        m_loadQueue.pop_back();
       }
     }
 
@@ -616,14 +676,26 @@ void BaseChannelList::EnqueueRowLoad(size_t row, bool highPriority) {
     int priority = highPriority ? 0 : 1;
 
     QueueItem qi{row, priority, modelVer, now, 0};
-    if (priority == 0)
-      m_loadQueue.push_front(qi);
-    else
+    if (priority == 0) {
+      // Insert перед первым prefetch, не push_front: HandleVisibleRangeChange
+      // итерирует row по возрастанию, push_front разворачивает порядок —
+      // row=49 стартует первым, row=0 последним (см. cold.log). Insert
+      // сохраняет обработку сверху вниз, prefetch всегда в хвосте.
+      auto insertPos = std::find_if(
+          m_loadQueue.begin(), m_loadQueue.end(),
+          [](const QueueItem &q) { return q.priority > 0; });
+      m_loadQueue.insert(insertPos, qi);
+    } else {
       m_loadQueue.push_back(qi);
+    }
 
     m_queuedKeys.insert(key);
 
     AddKeyMapping(key, row);
+
+    if (ShouldLogBase())
+      LOG_DEBUG("LOGO-ENQ row=%zu prio=%d q=%zu inflight=%d", row, priority,
+                m_loadQueue.size(), m_inflightLoads.load());
   }
 
   ScheduleProcessLoadQueue();
@@ -642,6 +714,11 @@ void BaseChannelList::processLoadQueue() {
     return;
 
   const size_t kMaxStartsPerPass = 5;
+
+  // Резерв слотов для видимых строк: prefetch не имеет права занимать
+  // последние reserve слотов. Видимая строка всегда имеет свободный слот
+  // в момент остановки скролла. clamp(·/3, 1, 3): 2→1, 3→1, 6→2, 9+→3.
+  const int reserve = std::clamp<int>(m_maxConcurrentLoads / 3, 1, 3);
 
   int inflight = m_inflightLoads.load();
   int canStart = std::max(0, m_maxConcurrentLoads - inflight);
@@ -686,6 +763,19 @@ void BaseChannelList::processLoadQueue() {
       if (m_pendingLogoLoads.count(key)) {
         ++it;
         continue;
+      }
+
+      if (qi.priority > 0) {
+        // Прогнозируемый inflight: летящее сейчас + собранное в этом
+        // проходе (InflightGuard создаётся позже, при запуске — поэтому
+        // простая проверка m_inflightLoads на двух prefetch подряд
+        // пропустила бы оба). continue, не break: видимые при обходе
+        // встречаются позже и проходят безусловно.
+        const int projected = m_inflightLoads.load() + (int)toStart.size();
+        if (projected >= m_maxConcurrentLoads - reserve) {
+          ++it;
+          continue;
+        }
       }
 
       toStart.push_back(qi);
@@ -738,6 +828,11 @@ void BaseChannelList::processLoadQueue() {
         std::make_shared<InflightGuard>(m_inflightLoads);
     m_diag_started.fetch_add(1);
 
+    if (ShouldLogBase())
+      LOG_DEBUG("LOGO-STRT row=%zu prio=%d waitMs=%llu inflight=%d q=%zu", row,
+                qi.priority, (unsigned long long)(NowMs() - qi.enqueueTs),
+                m_inflightLoads.load(), m_loadQueue.size());
+                
     const uint64_t expectedModelVer = qi.modelVer;
     const int localWinId = GetId();
     const std::string pl = ch.getPlaylistName();
@@ -810,7 +905,13 @@ void BaseChannelList::processLoadQueue() {
 
             {
               std::lock_guard<std::mutex> lk(list->m_queueMutex);
-              list->m_pendingLogoLoads.erase(keyCopy);
+
+              uint64_t startedMs = 0;
+              auto pit = list->m_pendingLogoLoads.find(keyCopy);
+              if (pit != list->m_pendingLogoLoads.end()) {
+                startedMs = pit->second;
+                list->m_pendingLogoLoads.erase(pit);
+              }
 
               std::string host = ExtractHostSimple(urlCopy);
               auto hit = list->m_inflightPerHost.find(host);
@@ -818,6 +919,23 @@ void BaseChannelList::processLoadQueue() {
                 hit->second = std::max(0, hit->second - 1);
                 if (hit->second == 0)
                   list->m_inflightPerHost.erase(hit);
+              }
+
+              // totalMs = STRT→DONE (in-flight + очереди воркеров).
+              // waitMs из LOGO-STRT + totalMs здесь = полный пайплайн.
+              if (ShouldLogBase() && qi.priority == 0) {
+                const uint64_t totalMs = startedMs ? NowMs() - startedMs : 0;
+                if (totalMs > 300) {
+                  LOG_WARN("LOGO-SLOW row=%zu totalMs=%llu inflight=%d q=%zu",
+                           rowCopy, (unsigned long long)totalMs,
+                           list->m_inflightLoads.load(),
+                           list->m_loadQueue.size());
+                } else {
+                  LOG_DEBUG("LOGO-DONE row=%zu totalMs=%llu inflight=%d q=%zu",
+                            rowCopy, (unsigned long long)totalMs,
+                            list->m_inflightLoads.load(),
+                            list->m_loadQueue.size());
+                }
               }
             }
 
@@ -985,15 +1103,6 @@ void BaseChannelList::ResumeLogoLoading() {
   LOG_DEBUG("BaseChannelList::ResumeLogoLoading end");
 }
 
-void BaseChannelList::AddPendingKeys(const std::vector<std::string> &keys) {
-  if (m_closing.load())
-    return;
-  uint64_t now = NowMs();
-  std::lock_guard<std::mutex> lk(m_queueMutex);
-  for (const auto &k : keys)
-    m_pendingLogoLoads[k] = now;
-}
-
 void BaseChannelList::OnDPIChanged(wxDPIChangedEvent &evt) {
   PROFILE_SCOPE("BaseChannelList::OnDPIChanged");
 
@@ -1034,6 +1143,11 @@ void BaseChannelList::ResetVisibleRange() {
     std::lock_guard<std::mutex> lk2(m_keyToRowMutex);
     m_keyToRow.clear();
   }
+}
+
+void BaseChannelList::NoteAppendApplied() {
+  m_lastAppendMs.store(NowMs());
+  m_appendGuardUsed.store(false);
 }
 
 void BaseChannelList::CoalescedDoLazyLoadSchedule() {

@@ -41,8 +41,6 @@ public:
   void PauseLogoLoading();
   void ResumeLogoLoading();
 
-  void AddPendingKeys(const std::vector<std::string> &keys);
-
   void EnqueueRowLoad(size_t row, bool highPriority);
   struct InflightGuard {
     std::atomic<int> &counter;
@@ -151,6 +149,14 @@ protected:
 
   int GetCountPerPage() const override;
   bool IsShownOnScreen() const override;
+
+  // Отметить факт применения AppendChannels: короткое окно после аппенда,
+  // в котором Reset модели может выставить мусорный top (N/2).
+  // Гард one-shot: g_lastAppendMs сбрасывается в NoteAppendApplied,
+  // взводится первым прыжком > 2 экранов в окне.
+  void NoteAppendApplied();
+  std::atomic<uint64_t> m_lastAppendMs{0};
+  std::atomic<bool> m_appendGuardUsed{false};
 
   static std::string ExtractHost(const std::string &url);
 
