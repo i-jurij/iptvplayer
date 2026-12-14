@@ -551,6 +551,24 @@ void SeriesPanel::OnActivated() {
   }
 
   if (m_cards && !m_cards->GetMediaKey(0).empty()) {
+    // playback был → VodInfo устарел. Обновляем, если видим
+    // (VodInfo физически на странице SeriesList; на Seasons/Episodes
+    // Simplebook показывает другую страницу).
+    if (m_playedFromList && m_book &&
+        m_book->GetSelection() == static_cast<int>(Level::SeriesList) &&
+        m_infoPanel) {
+      m_playedFromList = false;
+      const int64_t sid = m_playedFromListId;
+      m_playedFromListId = 0;
+      if (sid > 0) {
+        m_infoSeriesId = sid;
+        if (!ShowSeriesInfoFromDb(sid)) {
+          // Cache-miss: армим дебаунс, как в OnSeriesInfoSelected.
+          m_pendingInfoSeriesId = sid;
+          m_infoDebounce.StartOnce(200);
+        }
+      }
+    }
     LOG_DEBUG("OnActivated: cards not empty, returning early");
     return;
   }
@@ -674,6 +692,8 @@ void SeriesPanel::Reset() {
   m_currentEpisodes.clear();
   m_navStack.clear();
   ClearPlayingState();
+  m_playedFromList = false;
+  m_playedFromListId = 0;
 
   if (m_seasonsCards) {
     m_seasonsCards->SetItems({});
@@ -789,6 +809,26 @@ bool SeriesPanel::PopAndRestore() {
 
   RebuildBreadcrumbs();
   GoToLevel(target);
+
+  // playback был, а пользователь вернулся на SeriesList через
+  // Back-навигацию (старт был с Episodes / Seasons). OnActivated для этого
+  // случая не срабатывал. Проверяем фактическое состояние UI после
+  // GoToLevel, а не target.
+  if (m_book &&
+      m_book->GetSelection() == static_cast<int>(Level::SeriesList) &&
+      m_playedFromList) {
+    m_playedFromList = false;
+    const int64_t sid = m_playedFromListId;
+    m_playedFromListId = 0;
+    if (sid > 0 && m_infoPanel) {
+      m_infoSeriesId = sid;
+      if (!ShowSeriesInfoFromDb(sid)) {
+        // Cache-miss: армим дебаунс, как в OnSeriesInfoSelected.
+        m_pendingInfoSeriesId = sid;
+        m_infoDebounce.StartOnce(200);
+      }
+    }
+  }
 
   const int restoreY = s.scrollY;
   if (target == Level::SeriesList && m_cards) {
@@ -1307,6 +1347,13 @@ void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
   if (m_mainFrame && m_mainFrame->getSeriesPageIdx() != wxNOT_FOUND) {
     m_mainFrame->getVideoPanel()->m_playbackSource = m_mainFrame->getSeriesPage();
   }
+
+  // любой старт playback (info-button, double-click/Enter, auto-next,
+  // EpisodesList) помечает VodInfo как потенциально устаревший. Уровень
+  // не проверяем: возврат обрабатывается либо в OnActivated (SeriesList
+  // уже активен), либо в PopAndRestore (пользователь дойдёт Back до него).
+  m_playedFromList = true;
+  m_playedFromListId = m_currentSeriesId;
 
   m_mainFrame->PlayChannel(ch, startPosition, mediaKey);
 }

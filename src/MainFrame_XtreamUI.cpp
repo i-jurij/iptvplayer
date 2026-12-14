@@ -639,6 +639,10 @@ void MainFrame::OnPlayVod(int64_t streamId, bool fromBeginning) {
     m_videoPanel->m_playbackSource = m_moviesPage;
   }
 
+  // любой старт playback помечает VodInfo как устаревший.
+  m_playedFromList = true;
+  m_playedFromListId = streamId;
+
   PlayChannel(ch, startPosition);
 }
 
@@ -673,6 +677,20 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
     return;
 
   if (!m_moviesCards || !m_moviesCards->GetMediaKey(0).empty()) {
+    // playback был → VodInfo устарел (resume мог измениться).
+    if (m_playedFromList && m_moviesInfo) {
+      m_playedFromList = false;
+      const int64_t sid = m_playedFromListId;
+      m_playedFromListId = 0;
+      if (sid > 0) {
+        m_currentVodStreamId = sid;
+        if (!ShowVodInfoFromDb(sid)) {
+          // Cache-miss: армим дебаунс, как в OnMovieSelected.
+          m_pendingVodStreamId = sid;
+          m_moviesInfoDebounce.StartOnce(200);
+        }
+      }
+    }
     if (m_moviesCards)
       m_moviesCards->SetFocusIgnoringChildren();
     return;
@@ -753,6 +771,8 @@ void MainFrame::ResetMoviesState() {
     m_moviesCards->SetTotalCount(0);
 
   m_moviesRefreshing = false;
+  m_playedFromList = false;
+  m_playedFromListId = 0;
 
   m_moviesCategoryIds.clear();
   m_currentVodCategoryId = 0;

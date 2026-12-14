@@ -198,6 +198,13 @@ private:
   // слот. Серия быстрых кликов даёт ровно один fetch (последний элемент).
   wxTimer m_infoDebounce;
   int64_t m_pendingInfoSeriesId = 0; // id, ожидающий старта (0 = нет)
+
+  // Playback started — VodInfo may be stale on return. Flag is set in
+  // PlayEpisode(), consumed in OnActivated() or PopAndRestore()
+  // cleared in Reset(). Each playback start re-sets the flag;
+  // each return to SeriesList consumes it once.
+  bool    m_playedFromList   = false;
+  int64_t m_playedFromListId = 0;
   int64_t m_activeInfoFetchId = 0;   // id fetch'а в полёте (0 = слот свободен)
 
   std::vector<int> m_categoryIds;

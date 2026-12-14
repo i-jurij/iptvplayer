@@ -499,6 +499,11 @@ private:
   bool m_moviesPanelCreated = false;
    wxButton *m_moviesRefreshBtn = nullptr;
    bool m_moviesRefreshing = false;
+   // Playback started (info-button, double-click/Enter, context menu).
+   // Flag is set in OnPlayVod(), consumed in HandleMoviesPageChanged(),
+   // cleared in ResetMoviesState(). Each playback start re-sets the flag.
+   bool    m_playedFromList   = false;
+   int64_t m_playedFromListId = 0;
    wxSplitterWindow *m_moviesSplitter = nullptr;
    // one-shot auto-refresh per playlist session.
   // Set when HandleMoviesPageChanged triggers initial catalog load;
