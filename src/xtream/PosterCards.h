@@ -92,6 +92,16 @@ public:
 
   void SetPlaylistName(const std::string &name) { m_playlistName = name; }
 
+  // CardsBase::WarmUpTiles/WarmUpFavorites assume m_channels[i] has a valid
+  // playlistName (ChannelCards/FavoritesCards — populated via SetChannels).
+  // PosterCards stores mediaKey-based items and renders via its own path
+  // (RenderTile → GetPosterAsync with m_playlistName). Inheriting the base
+  // warm-up would call GetLogoAsync("", movieTitle, ...) → GetIconPath("")
+  // → icons/default/original/<movie title>.webp (a duplicate of the correct
+  // icons/<playlist>/original/vod_NNN.webp). No-op overrides prevent that.
+  void WarmUpFavorites() override {}
+  void WarmUpTiles() override {}
+
 protected:
   void RenderTile(size_t index) override;
   void UpdateLayout() override;

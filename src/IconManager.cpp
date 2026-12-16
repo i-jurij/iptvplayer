@@ -260,6 +260,18 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
     return;
   }
 
+  // Defense: empty playlist/channel would land in icons/default/original/
+  // via GetIconPath's NormalizeFileNameForDisk("") → "default". If this
+  // fires — a caller is buggy (e.g. PosterCards::WarmUpTiles passed an
+  // empty playlistName). Skip with a warning — no disk write.
+  if (playlist.empty() || channel.empty()) {
+    LOG_WARN("IconManager::EnsureIconAsync: empty playlist/channel "
+             "(playlist='%s' channel='%s') — skipped",
+             playlist.c_str(), SanitizeUrlForLog(channel).c_str());
+    SafeCallReady(cb, wxImage());
+    return;
+  }
+
   if (IsNegativeCached(playlist, channel)) {
     SafeCallReady(cb, wxImage());
     return;

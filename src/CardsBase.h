@@ -111,8 +111,11 @@ public:
   // перерисовка).
   void InvalidateAll();
 
-  void WarmUpFavorites();
-  void WarmUpTiles();
+  // Virtual: ChannelCards/FavoritesCards rely on m_channels[i].getPlaylistName()
+  // (populated via SetChannels). PosterCards overrides as no-op — its own
+  // path is RenderTile → GetPosterAsync(m_playlistName, mediaKey, ...).
+  virtual void WarmUpFavorites();
+  virtual void WarmUpTiles();
   void StopWarmUp();
 
   void SelectCard(int index); // установит фокус, прокрутит, перерисует

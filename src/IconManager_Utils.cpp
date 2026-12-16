@@ -130,50 +130,44 @@ std::string IconManager::GetCacheDir() {
   return cacheDir;
 }
 
-std::string IconManager::GetIconPath(const std::string &playlist,
-                                     const std::string &channel) {
+namespace {
+// Shared path builder for GetIconPath/GetSvgPath.
+// NOTE: "default"/"channel" fallbacks are unreachable via EnsureIconAsync
+// (guard catches empty playlist/channel there). Kept as defense against
+// path.substr(0, size-5) crash in callers that derive marker/webp/png
+// paths from this result — those would crash on size_t(-5) if we returned
+// an empty string here.
+std::string BuildIconPath(const std::string &playlist,
+                          const std::string &channel, const char *ext) {
   namespace fs = std::filesystem;
-
   std::string safePlaylist =
       NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
   std::string safeChannel =
       NormalizeFileNameForDisk(channel.empty() ? "channel" : channel);
 
-  fs::path base = ToFsPath(GetCacheDir()) / "icons" / safePlaylist / "original";
+  fs::path base = ToFsPath(IconManager::GetCacheDir()) / "icons" /
+                  safePlaylist / "original";
   std::error_code ec;
   if (!fs::exists(base)) {
     if (!fs::create_directories(base, ec)) {
       wxLogError("IconManager: cannot create directory '%s' (%s)",
                  base.string(), ec.message());
-      // continue — return path anyway so caller can attempt to write and see
-      // error
     }
   }
 
-  fs::path file = base / (safeChannel + ".webp");
+  fs::path file = base / (safeChannel + ext);
   return file.string();
+}
+} // namespace
+
+std::string IconManager::GetIconPath(const std::string &playlist,
+                                     const std::string &channel) {
+  return BuildIconPath(playlist, channel, ".webp");
 }
 
 std::string IconManager::GetSvgPath(const std::string &playlist,
                                     const std::string &channel) {
-  namespace fs = std::filesystem;
-
-  std::string safePlaylist =
-      NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
-  std::string safeChannel =
-      NormalizeFileNameForDisk(channel.empty() ? "channel" : channel);
-
-  fs::path base = ToFsPath(GetCacheDir()) / "icons" / safePlaylist / "original";
-  std::error_code ec;
-  if (!fs::exists(base)) {
-    if (!fs::create_directories(base, ec)) {
-      wxLogError("IconManager: cannot create directory '%s' (%s)",
-                 base.string(), ec.message());
-    }
-  }
-
-  fs::path file = base / (safeChannel + ".svg");
-  return file.string();
+  return BuildIconPath(playlist, channel, ".svg");
 }
 
 // ============================================================================
