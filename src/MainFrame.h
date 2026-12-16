@@ -215,74 +215,82 @@ public:
    int DetermineActiveTabIndex(const std::string &tab, bool playlistFound) const;
    int FallbackToFirstAvailableTab(int preferredTab) const;
 
-private:
-  void OnFavoritesMatchDone(wxCommandEvent& evt);
+   // ----------------------------------------------------------------
+   // Logo cache pause/resume primitives
+   void PauseLogoCaches();
+   void ResumeLogoCaches();
+   void ResetLogoCaches(const std::function<void()> &midAction = {},
+                        const std::string &oldPlaylistName = {},
+                        bool clearAllMasters = false, bool resumeAtEnd = true);
 
-  void RestoreChannelSelection();
-  void RestoreFavoriteSelection();
-  
-  Channel m_lastSelectedChannel;
-  bool m_hasLastSelectedChannel = false;
-  Channel m_lastSelectedFavorite;
-  bool m_hasLastSelectedFavorite = false;
+ private:
+   void OnFavoritesMatchDone(wxCommandEvent &evt);
 
-  wxTimer m_epgDebounceTimer;
-  EPGPanel *m_epgPendingPanel = nullptr;
-  Channel m_epgPendingChannel;
-  void OnEpgDebounceTimer(wxTimerEvent &);
-  
-  wxSizerItem *m_mainSizerGaugeItem = nullptr;
-  wxSizerItem *m_mainSizerHeaderItem = nullptr;
-  wxSizerItem *m_mainSizerNotebookItem = nullptr;
-  wxColour m_mainPanelBg = wxNullColour;   // wxNullColour → SYS_COLOUR_BTNFACE
-  
-  std::vector<std::future<void>> m_backgroundTasks;
-  void CleanupFinishedTasks();
-  
-  wxToggleButton *m_btnEpg = nullptr;
-  wxToggleButton *m_btnMovies = nullptr;
-  int m_epgPageIdx = wxNOT_FOUND;
-  void OnEpgToggle(wxCommandEvent &event);
-  void OnMoviesToggle(wxCommandEvent &event);
-  void HandleMoviesPageChanged(int sel);
-  void UpdateMoviesTabVisibility();
-  void UpdateMoviesInfoLabel();
-  void ResetMoviesState();
-  void OnMoviesRefreshCatalog(wxCommandEvent &event);
-  void OnEpgProgress(const EpgProgressInfo &info);
+   void RestoreChannelSelection();
+   void RestoreFavoriteSelection();
 
-  void CheckAndSuggestPlaylist();
-  bool m_playlistSuggestionShown = false;
+   Channel m_lastSelectedChannel;
+   bool m_hasLastSelectedChannel = false;
+   Channel m_lastSelectedFavorite;
+   bool m_hasLastSelectedFavorite = false;
 
-  void onAddIPTVPlaylist(wxCommandEvent &event);
-  void onAddXtreamPlaylist(wxCommandEvent &event);
-  void RegisterEpgSourceForPlaylist(const wxString &epgUrl,
-                                    const wxString &playlistTitle);
+   wxTimer m_epgDebounceTimer;
+   EPGPanel *m_epgPendingPanel = nullptr;
+   Channel m_epgPendingChannel;
+   void OnEpgDebounceTimer(wxTimerEvent &);
 
-  void OnGlobalCharHook(wxKeyEvent &evt);
-  bool IsVideoPageActive() const;
+   wxSizerItem *m_mainSizerGaugeItem = nullptr;
+   wxSizerItem *m_mainSizerHeaderItem = nullptr;
+   wxSizerItem *m_mainSizerNotebookItem = nullptr;
+   wxColour m_mainPanelBg = wxNullColour; // wxNullColour → SYS_COLOUR_BTNFACE
 
-  std::atomic<bool> m_ignoreNotebookEvents{false};
-  
-  wxToggleButton *m_btnPlaylists = nullptr;
-  wxToggleButton *m_btnChannels = nullptr;
-  wxToggleButton *m_btnFavorites = nullptr;
-  wxToggleButton *m_btnVideo = nullptr;
+   std::vector<std::future<void>> m_backgroundTasks;
+   void CleanupFinishedTasks();
 
-  void ToggleHeaderGroup(wxToggleButton *active);
-  void ToggleHeaderGroup(int index);
-  void ToggleHeaderGroup(const wxString &name);
+   wxToggleButton *m_btnEpg = nullptr;
+   wxToggleButton *m_btnMovies = nullptr;
+   int m_epgPageIdx = wxNOT_FOUND;
+   void OnEpgToggle(wxCommandEvent &event);
+   void OnMoviesToggle(wxCommandEvent &event);
+   void HandleMoviesPageChanged(int sel);
+   void UpdateMoviesTabVisibility();
+   void UpdateMoviesInfoLabel();
+   void ResetMoviesState();
+   void OnMoviesRefreshCatalog(wxCommandEvent &event);
+   void OnEpgProgress(const EpgProgressInfo &info);
 
-  bool m_playlistUpdated = false;
+   void CheckAndSuggestPlaylist();
+   bool m_playlistSuggestionShown = false;
 
-  enum { ID_VIEW_LIST = wxID_HIGHEST + 1, ID_VIEW_GRID };
+   void onAddIPTVPlaylist(wxCommandEvent &event);
+   void onAddXtreamPlaylist(wxCommandEvent &event);
+   void RegisterEpgSourceForPlaylist(const wxString &epgUrl,
+                                     const wxString &playlistTitle);
 
-  Application *m_application{nullptr};
-  std::shared_ptr<FrameHandle> m_frameHandle;
+   void OnGlobalCharHook(wxKeyEvent &evt);
+   bool IsVideoPageActive() const;
 
-  bool m_startInGrid = false;
+   std::atomic<bool> m_ignoreNotebookEvents{false};
 
-  bool m_showLogos = true;
+   wxToggleButton *m_btnPlaylists = nullptr;
+   wxToggleButton *m_btnChannels = nullptr;
+   wxToggleButton *m_btnFavorites = nullptr;
+   wxToggleButton *m_btnVideo = nullptr;
+
+   void ToggleHeaderGroup(wxToggleButton *active);
+   void ToggleHeaderGroup(int index);
+   void ToggleHeaderGroup(const wxString &name);
+
+   bool m_playlistUpdated = false;
+
+   enum { ID_VIEW_LIST = wxID_HIGHEST + 1, ID_VIEW_GRID };
+
+   Application *m_application{nullptr};
+   std::shared_ptr<FrameHandle> m_frameHandle;
+
+   bool m_startInGrid = false;
+
+   bool m_showLogos = true;
 
    // placeholder: later will apply flag to channel views
    void ApplyLogosState();

@@ -50,5 +50,5 @@ private:
   void OnClearXtreamCache(wxCommandEvent &event);
   void UpdateXtreamCacheSizeLabel();
 
-  ErrorCode ClearAllCachesSync();
+  static ErrorCode ClearAllCachesSync(MainFrame *mf);
 };

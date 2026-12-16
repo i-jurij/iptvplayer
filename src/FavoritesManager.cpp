@@ -233,3 +233,20 @@ void FavoritesManager::clear() {
   m_favorites.clear();
   saveToFile();
 }
+
+bool FavoritesManager::restampPlaylistName(const std::string &oldName,
+                                            const std::string &newName) {
+  if (oldName == newName || oldName.empty())
+    return false;
+  std::lock_guard<std::mutex> lock(m_mutex);
+  bool changed = false;
+  for (auto &kv : m_favorites) {
+    if (kv.second.getPlaylistName() == oldName) {
+      kv.second.setPlaylistName(newName);
+      changed = true;
+    }
+  }
+  if (changed)
+    saveToFile();
+  return changed;
+}

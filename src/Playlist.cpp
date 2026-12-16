@@ -69,8 +69,10 @@ Playlist::~Playlist() = default;
 // setChannels
 // ----------------------------------------------------------------------
 void Playlist::setChannels(std::vector<Channel> channels) noexcept {
-  for (auto &ch : channels)
+  for (auto &ch : channels) {
     ch.setPlaylistId(m_uniqueId);
+    ch.setPlaylistName(m_title);
+  }
   m_channels = std::move(channels);
   m_lastUpdate = std::time(nullptr);
 }
@@ -81,6 +83,7 @@ void Playlist::setChannels(std::vector<Channel> channels) noexcept {
 void Playlist::addChannel(const Channel &channel) {
   Channel ch = channel;
   ch.setPlaylistId(m_uniqueId);
+  ch.setPlaylistName(m_title);
   m_channels.push_back(std::move(ch));
   m_lastUpdate = std::time(nullptr);
 }

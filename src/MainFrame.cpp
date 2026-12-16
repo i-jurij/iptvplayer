@@ -628,33 +628,62 @@ void MainFrame::ApplyLogosState() {
   PROFILE_SCOPE("MainFrame::ApplyLogosState");
 
   ChannelCards *cards = GetChannelCards();
-  if (cards) {
+  if (cards)
     cards->IncrementCacheVersion();
-  }
 
+  ResetLogoCaches(
+      [this, cards]() {
+        if (cards)
+          cards->ClearAllCaches(true);
+        RefreshAllCards();
+        RefreshAllLists();
+      },
+      /*oldPlaylistName=*/{},
+      /*clearAllMasters=*/false,
+      /*resumeAtEnd=*/m_showLogos);
+
+  SetStatusText(m_showLogos ? _U("Channel logos enabled.")
+                            : _U("Channel logos disabled."), 0);
+}
+
+void MainFrame::PauseLogoCaches() {
   LogoCache::PauseLoading();
   IconManager::PauseLoading();
   PauseAllLogoLoading();
+}
 
-  if (cards) {
-    cards->ClearAllCaches(true);
-  }
+void MainFrame::ResumeLogoCaches() {
+  IconManager::ResumeLoading();
+  LogoCache::ResumeLoading();
+  ResumeAllLogoLoading();
+}
+
+void MainFrame::ResetLogoCaches(const std::function<void()> &midAction,
+                                 const std::string &oldPlaylistName,
+                                 bool clearAllMasters,
+                                 bool resumeAtEnd) {
+  PauseLogoCaches();
+
+  // 1) Дренаж pending вне s_mutex (колбэки через CallAfter, без дедлока).
   LogoCache::ClearMemory(true);
   LogoCache::ClearPosterMemory();
+  // 2) Мастера старого имени (rename). ClearPlaylist — префиксный проход
+  //    по master-LRU, колбэков не вызывает (дедлок исключён); pending
+  //    уже дренажированы шагом 1; постеры не трогает.
+  if (!oldPlaylistName.empty())
+    LogoCache::ClearPlaylist(oldPlaylistName);
+  // 3) Полная очистка мастеров (кнопка «RAM»): pending уже пусты.
+  if (clearAllMasters)
+    LogoCache::ClearAll();
+
+  if (midAction)
+    midAction();
+
+  // 4) Дочистить очередь IconManager: всё, что просочилось за время паузы.
   IconManager::ClearMemory();
 
-  RefreshAllCards();
-  RefreshAllLists();
-
-  if (m_showLogos) {
-    LogoCache::ResumeLoading();
-    IconManager::ResumeLoading();
-    ResumeAllLogoLoading();
-
-    SetStatusText(_U("Channel logos enabled."), 0);
-  } else {
-    SetStatusText(_U("Channel logos disabled."), 0);
-  }
+  if (resumeAtEnd)
+    ResumeLogoCaches();
 }
 
 void MainFrame::RefreshAllCards() {

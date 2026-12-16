@@ -455,6 +455,11 @@ void IconManager::ProcessDownloadedIconAsync(
 
   EnqueueTask(
       [data, finalPathWebP, cb]() {
+        if (paused.load()) { // stale-задача после очистки очереди: каталог мог уехать
+          SafeCallReady(cb, wxImage());
+          return;
+        }
+
         // -------------------------
         // 0) Проверка на HTML / битые данные
         // -------------------------
@@ -701,6 +706,11 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
   }
 
   EnqueueTask([pathWebP, errorType, cb]() {
+    if (paused.load()) { // stale-задача после очистки очереди: каталог мог уехать
+      SafeCallReady(cb, wxImage());
+      return;
+    }
+
     wxString webp = wxString::FromUTF8(pathWebP.c_str());
     wxString dir = webp.BeforeLast('/');
     if (!wxFileName::DirExists(dir)) {

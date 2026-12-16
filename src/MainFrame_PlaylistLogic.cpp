@@ -15,6 +15,7 @@
 #include "UpdateAllThread.h"
 #include "UpdateOneThread.h"
 #include "Utils.h"
+#include "Utils_FsPath.h"
 #include "epg/EPGManager.h"
 #include "iptvorg/AddIPTVPlaylistDialog.h"
 #include "xtream/XtreamInfo.h"
@@ -23,6 +24,7 @@
 #include <wx/weakref.h>
 
 #include <ctime>
+#include <filesystem>
 
 void MainFrame::RefreshPlaylistView() {
   if (!validatePlaylistManager())
@@ -236,17 +238,10 @@ void MainFrame::loadPlaylistChannels(const std::vector<Channel> &channels,
                          channels.size()));
   }
 
-  // 1) Сохраняем оригинальный список каналов. Проставляем playlistName и
-  // playlistId, если они ещё не заполнены (для каналов, впервые попадающих
-  // в UI). Если уже заполнены — не перезаписываем (защита от «чужих» каналов).
-  std::string plName = title.ToStdString();
+  // 1) Сохраняем оригинальный список каналов.
+  // playlistName и playlistId проставляются в Playlist::setChannels —
+  // backfill в UI не нужен.
   m_allChannels = channels;
-  for (auto &ch : m_allChannels) {
-    if (ch.getPlaylistName().empty())
-      ch.setPlaylistName(plName);
-    if (ch.getPlaylistId().empty())
-      ch.setPlaylistId(playlistId);
-  }
 
   // Radio-категории по префиксу groupTitle.
   bool hasRadio = false;
@@ -542,6 +537,33 @@ void MainFrame::editPlaylistAtIndex(int index) {
   }
 }
 
+static void RenameIconDir(const std::string &oldTitle,
+                           const std::string &newTitle) {
+  namespace fs = std::filesystem;
+  const std::string oldSafe = NormalizeFileNameForDisk(oldTitle);
+  const std::string newSafe = NormalizeFileNameForDisk(newTitle);
+  if (oldSafe == newSafe)
+    return; // разные заголовки, один дисковый каталог — не трогаем
+
+  const fs::path base = fs::path(IconManager::GetCacheDir()) / "icons";
+  const fs::path oldDir = base / ToFsPath(oldSafe);
+  const fs::path newDir = base / ToFsPath(newSafe);
+
+  std::error_code ec;
+  if (!fs::exists(oldDir, ec) || ec)
+    return; // логотипов у ПЛ не было — делать нечего
+
+  if (!fs::exists(newDir, ec) && !ec) {
+    fs::rename(oldDir, newDir, ec);
+    if (!ec)
+      return;
+  }
+
+  // Цель существует или rename не прошёл (Windows: файл занят воркером).
+  // Кэш расходный — удаляем старый каталог.
+  IconManager::DeletePlaylistIcons(oldTitle);
+}
+
 void MainFrame::updatePlaylistFromDialog(int index,
                                          const EditPlaylistDialog &dlg) {
   auto *mgr = getPlaylistManager();
@@ -553,6 +575,8 @@ void MainFrame::updatePlaylistFromDialog(int index,
     showError(this, _U("Playlist not found"));
     return;
   }
+
+  const std::string oldTitle = current->getTitle();
 
   const std::string newTitle = dlg.GetTitle().ToStdString();
   const std::string newSource = dlg.GetSource().ToStdString();
@@ -586,15 +610,47 @@ void MainFrame::updatePlaylistFromDialog(int index,
   }
 
   ErrorCode ec = mgr->editPlaylist(static_cast<size_t>(index), newTitle,
-                                   newSource, newUserAgent, newAutoUpdate,
-                                   newUser, newPass);
+                                    newSource, newUserAgent, newAutoUpdate,
+                                    newUser, newPass);
   if (ec != ErrorCode::OK) {
     showError(this, wxString::Format(_U("Failed to save playlist:\n%s"),
-                                     wxString::FromUTF8(mgr->getLastError())));
+                                      wxString::FromUTF8(mgr->getLastError())));
     return;
   }
 
+  // Нормализованное имя после editPlaylist (может отличаться от сырого
+  // dlg.GetTitle(), если в вводе были символы-заменители).
+  const std::string actualNewTitle = current->getTitle();
+
   savePlaylistsToConfig();
+
+  if (actualNewTitle != oldTitle && !oldTitle.empty()) {
+    // Заголовок тек. ПЛ — ДО ReloadPlaylistIfCurrent, иначе тот отсчитается
+    // по старому имени и не перезальёт.
+    if (static_cast<size_t>(index) ==
+        static_cast<size_t>(m_loadedPlaylistIndex))
+      m_loadedPlaylistName = actualNewTitle;
+
+    ResetLogoCaches(
+        [this, mgr, index, oldTitle, actualNewTitle]() {
+          RenameIconDir(oldTitle, actualNewTitle);
+          getApplication()->getFavoritesManager().restampPlaylistName(
+              oldTitle, actualNewTitle);
+          // Синхронный рестамп панелей избранного: до defer-вызова из
+          // refreshFavorites пейнт карточек может успеть поставить запрос
+          // со старым ключом. Конвейер применяет фильтры/сортировку и
+          // обновляет обе панели (m_favCards и m_favList).
+          if (m_favCards || m_favList)
+            ApplyFavoritesFiltersAndSort();
+          if (static_cast<size_t>(index) ==
+              static_cast<size_t>(m_loadedPlaylistIndex)) {
+            if (Playlist *pl = mgr->getPlaylist(static_cast<size_t>(index)))
+              ReloadPlaylistIfCurrent(pl);
+          }
+        },
+        /*oldPlaylistName=*/oldTitle);
+  }
+
   RefreshPlaylistView();
 
   std::string warning = mgr->getLastError();

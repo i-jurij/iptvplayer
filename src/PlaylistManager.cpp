@@ -1208,6 +1208,8 @@ ErrorCode PlaylistManager::addPlaylistFromUrl(const std::string &url,
                                               XtreamMeta xtreamMeta) {
   if (title.empty())
     title = derivePlaylistTitleFromUrl(url);
+  else
+    title = normalizePlaylistTitle(title);
 
   auto job = std::make_shared<AddFromUrlJob>();
   job->url        = url;
@@ -1435,6 +1437,14 @@ ErrorCode PlaylistManager::editPlaylist(size_t index, const std::string &title,
                                         const std::string &xtreamPass) {
   setLastError("");
   std::string oldTitle;
+  const std::string normalizedTitle = normalizePlaylistTitle(title);
+
+  // Снимок old-полей для отката RAM при ошибке savePlaylist.
+  std::string oldSource;
+  std::string oldUserAgent;
+  bool oldAutoUpdate = false;
+  std::time_t oldLastUpdate = 0;
+
   {
     std::lock_guard<std::mutex> lock(m_playlistsMutex);
     if (index >= m_playlists.size()) {
@@ -1447,7 +1457,19 @@ ErrorCode PlaylistManager::editPlaylist(size_t index, const std::string &title,
       return ErrorCode::Unknown;
     }
     oldTitle = pl->getTitle();
-    pl->setTitle(title);
+    oldSource = pl->getSource();
+    oldUserAgent = pl->getUserAgent();
+    oldAutoUpdate = pl->getAutoUpdate();
+    oldLastUpdate = pl->getLastUpdate();
+
+    pl->setTitle(normalizedTitle);
+    // Рестамп каналов атомарно с setTitle: новые запросы после снятия
+    // паузы должны видеть каналы с новым именем. setChannels сбрасывает
+    // lastUpdate — восстанавливаем.
+    if (!oldTitle.empty() && oldTitle != normalizedTitle) {
+      pl->setChannels(pl->getChannels());
+      pl->setLastUpdate(oldLastUpdate);
+    }
     pl->setSource(source);
     pl->setUserAgent(userAgent);
     pl->setAutoUpdate(autoUpdate);
@@ -1494,12 +1516,31 @@ ErrorCode PlaylistManager::editPlaylist(size_t index, const std::string &title,
   }
 
   ErrorCode ec = savePlaylist(nullptr, index);
-  if (ec != ErrorCode::OK)
+  if (ec != ErrorCode::OK) {
+    // Откат RAM: savePlaylist не записал новый title на диск, но RAM уже
+    // мутирована. Если оставить как есть — любой последующий
+    // savePlaylists() (из другого действия) создаст <new>.json при
+    // существующем <old>.json → дубликат при следующем запуске.
+    std::lock_guard<std::mutex> lock(m_playlistsMutex);
+    if (index < m_playlists.size()) {
+      if (Playlist *pl = m_playlists[index].get()) {
+        pl->setTitle(oldTitle);
+        pl->setSource(oldSource);
+        pl->setUserAgent(oldUserAgent);
+        pl->setAutoUpdate(oldAutoUpdate);
+        // Рестамп обратно: setChannels читает m_title (=oldTitle).
+        if (!oldTitle.empty() && oldTitle != normalizedTitle) {
+          pl->setChannels(pl->getChannels());
+          pl->setLastUpdate(oldLastUpdate);
+        }
+      }
+    }
     return ec;
+  }
 
   // Если title изменился — удалить старый файл <oldTitle>.json,
   // чтобы loadPlaylists при следующем запуске не нашёл дубликат.
-  if (!oldTitle.empty() && oldTitle != title) {
+  if (!oldTitle.empty() && oldTitle != normalizedTitle) {
     namespace fs = std::filesystem;
     fs::path dir = ToFsPath(m_configDir) / "playlists";
     fs::path oldPath = dir / ToFsPath(makePlaylistFileName(oldTitle));
@@ -1638,11 +1679,25 @@ ErrorCode PlaylistManager::loadPlaylists() {
           continue;
         }
 
-        // Если uniqueId отсутствует – генерируем и сразу сохраняем
+        // Восстановление инвариантов: uniqueId и title не должны быть пусты.
+        // - uniqueId отсутствует (legacy) → генерируем;
+        // - title пуст (ручная правка JSON) → берём имя файла без
+        //   расширения. makePlaylistFileName нормализовал его при сохранении,
+        //   NormalizeFileNameForDisk идемпотентен.
+        // Фиксируем на диске один раз, чтобы не повторять на каждом запуске.
+        bool needSave = false;
         if (pl->getUniqueId().empty()) {
           pl->setUniqueId(GenerateUUID());
-          savePlaylist(pl.get()); // фиксируем ID на диске
+          needSave = true;
         }
+        if (pl->getTitle().empty()) {
+          const auto stemU8 = entry.path().stem().u8string();
+          pl->setTitle(NormalizeFileNameForDisk(
+              std::string(stemU8.begin(), stemU8.end())));
+          needSave = true;
+        }
+        if (needSave)
+          savePlaylist(pl.get());
 
         // нормализация source для Xtream. source = meta.baseUrl (без creds).
         if (pl->isXtream() && !pl->getXtreamMeta().baseUrl.empty()) {

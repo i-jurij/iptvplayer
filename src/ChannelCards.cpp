@@ -49,14 +49,9 @@ void ChannelCards::OnDoubleClick(wxMouseEvent &evt) {
 }
 
 void ChannelCards::SetChannels(const std::vector<Channel> &channels,
-                               const std::string &playlistName) {
+                                const std::string &playlistName) {
   m_playlistName = playlistName;
-
-  std::vector<Channel> tmp = channels;
-  for (auto &ch : tmp)
-    ch.setPlaylistName(playlistName);
-
-  SetChannelsBase(tmp);
+  SetChannelsBase(channels);
 }
 
 wxBitmap ChannelCards::GetStarBitmap(const Channel &ch) const {

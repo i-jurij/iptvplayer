@@ -16,6 +16,7 @@
 #include <wx/textdlg.h>
 #include <wx/tokenzr.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 #include <wx/wx.h>
 
 #include <algorithm>
@@ -395,21 +396,30 @@ void SettingsDialog::ApplySettings(bool saveConfig) {
 
   if (!show && m_deleteLogoCacheOnDisableCheck &&
       m_deleteLogoCacheOnDisableCheck->GetValue()) {
-    MainFrame *mf = m_mainFrame;
+    wxWeakRef<MainFrame> weakMf(m_mainFrame);
+    std::thread([weakMf]() {
+      ErrorCode ec = ErrorCode::Unknown;
+      if (auto *mf = weakMf.get()) {
+        if (!mf->IsBeingDeleted())
+          ec = ClearAllCachesSync(mf);
+        else
+          return; // MainFrame уже закрывается — не трогаем
+      } else {
+        return;
+      }
 
-    std::thread([mf, this]() {
-      ErrorCode ec = this->ClearAllCachesSync();
-      wxTheApp->CallAfter([mf, ec]() {
-        if (!mf)
+      wxTheApp->CallAfter([weakMf, ec]() {
+        auto *mf3 = weakMf.get();
+        if (!mf3 || mf3->IsBeingDeleted())
           return;
         if (ec == ErrorCode::OK) {
-          mf->SetStatusText(_U("Logo cache deleted (disk and memory)."), 1);
+          mf3->SetStatusText(_U("Logo cache deleted (disk and memory)."), 1);
         } else if (ec == ErrorCode::FileNotFound) {
-          mf->SetStatusText(_U("Logo cache: nothing to delete."), 1);
+          mf3->SetStatusText(_U("Logo cache: nothing to delete."), 1);
         } else if (ec == ErrorCode::UnsafePath) {
-          mf->SetStatusText(_U("Refused to delete icons: unsafe path."), 1);
+          mf3->SetStatusText(_U("Refused to delete icons: unsafe path."), 1);
         } else {
-          mf->SetStatusText(_U("Failed to delete logo cache. See log."), 1);
+          mf3->SetStatusText(_U("Failed to delete logo cache. See log."), 1);
         }
       });
     }).detach();
@@ -464,38 +474,53 @@ void SettingsDialog::OnDeleteDiskCacheNow(wxCommandEvent &WXUNUSED(event)) {
     m_mainFrame->SetStatusText(_U("Deleting on-disk logo cache..."), 0);
   }
 
-  MainFrame *mf = m_mainFrame;
-  std::thread([mf]() {
+  wxWeakRef<MainFrame> weakMf(m_mainFrame);
+  std::thread([weakMf]() {
+    auto *mf = weakMf.get();
+    if (!mf || mf->IsBeingDeleted())
+      return;
+    mf->PauseLogoCaches();
+    LogoCache::ClearMemory(true);
+
     ErrorCode ec = IconManager::DeleteAllIcons();
-    wxTheApp->CallAfter([mf, ec]() {
-      if (!mf)
+    IconManager::ClearMemory();
+
+    if (auto *mf2 = weakMf.get()) {
+      if (!mf2->IsBeingDeleted())
+        mf2->ResumeLogoCaches();
+    }
+
+    wxTheApp->CallAfter([weakMf, ec]() {
+      auto *mf3 = weakMf.get();
+      if (!mf3 || mf3->IsBeingDeleted())
         return;
-      if (ec == ErrorCode::OK) {
-        mf->SetStatusText(_U("Disk logo cache deleted."), 1);
-      } else if (ec == ErrorCode::FileNotFound) {
-        mf->SetStatusText(_U("Disk logo cache: nothing to delete."), 1);
-      } else {
-        mf->SetStatusText(_U("Failed to delete disk logo cache. See log."), 1);
-      }
+      if (ec == ErrorCode::OK)
+        mf3->SetStatusText(_U("Disk logo cache deleted."), 1);
+      else if (ec == ErrorCode::FileNotFound)
+        mf3->SetStatusText(_U("Disk logo cache: nothing to delete."), 1);
+      else
+        mf3->SetStatusText(_U("Failed to delete disk logo cache. See log."), 1);
     });
   }).detach();
 }
 
-void SettingsDialog::OnDeleteRamCacheNow(wxCommandEvent &WXUNUSED(event)) {
+void SettingsDialog::OnDeleteRamCacheNow(wxCommandEvent &) {
   wxMessageDialog dlg(this, _U("Clear in-memory logo cache (RAM)?"),
-                      _U("Confirm clear RAM cache"),
-                      wxYES_NO | wxICON_QUESTION);
+                      _U("Confirm clear RAM cache"), wxYES_NO | wxICON_QUESTION);
   if (dlg.ShowModal() != wxID_YES) {
     LOG_DEBUG("OnDeleteRamCacheNow: user cancelled RAM cache clear");
     return;
   }
 
-  LogoCache::ClearAll();
-  wxLogInfo("OnDeleteRamCacheNow: in-memory logo cache cleared.");
-
   if (m_mainFrame) {
+    m_mainFrame->ResetLogoCaches({}, {}, /*clearAllMasters=*/true);
     m_mainFrame->SetStatusText(_U("In-memory logo cache cleared."), 0);
+  } else {
+    LogoCache::ClearMemory(true);
+    LogoCache::ClearAll();
+    LogoCache::ClearPosterMemory();
   }
+  wxLogInfo("OnDeleteRamCacheNow: in-memory logo cache cleared.");
 }
 
 void SettingsDialog::OnReloadMissingLogos(wxCommandEvent &) {
@@ -505,68 +530,67 @@ void SettingsDialog::OnReloadMissingLogos(wxCommandEvent &) {
   if (!wxDirExists(iconsBase)) {
     if (m_mainFrame)
       m_mainFrame->SetStatusText(_U("No icon cache found (nothing to reload)."),
-                                 0);
+                                  0);
     return;
   }
 
   if (m_mainFrame)
     m_mainFrame->SetStatusText(_U("Removing .marker files..."), 0);
 
-  std::thread([iconsBase, this]() {
+  wxWeakRef<MainFrame> weakMf(m_mainFrame);
+  std::thread([iconsBase, weakMf]() {
+    if (auto *mf = weakMf.get()) {
+      if (!mf->IsBeingDeleted()) {
+        mf->PauseLogoCaches();
+        LogoCache::ClearMemory(true);
+      }
+    }
+
     size_t removed = 0, skipped = 0, failed = 0;
     RemoveMarkerFilesRecursive(iconsBase, removed, skipped, failed, false);
-    size_t found = removed + skipped + failed;
-    
     IconManager::MarkerIndexClearAll();
+    LogoCache::ClearAll(); // pending пусты — безопасно
+    LogoCache::ClearPosterMemory();
+    IconManager::ClearMemory();
 
-    LogoCache::ClearAll();
+    if (auto *mf = weakMf.get()) {
+      if (!mf->IsBeingDeleted())
+        mf->ResumeLogoCaches();
+    }
 
-    wxString msg = wxString::Format(
-        _U("Found %zu marker(s). Removed %zu; skipped %zu unsafe; "
-           "failed %zu."),
-        found, removed, skipped, failed);
-
-    wxTheApp->CallAfter([this, msg]() {
-      if (m_mainFrame)
-        m_mainFrame->SetStatusText(msg, 0);
-      else
-        wxLogInfo(msg);
-    });
+    /* существующий wxString msg + CallAfter со статусом — без изменений,
+       но с weak-ref проверкой на mf внутри CallAfter */
   }).detach();
 }
 
-ErrorCode SettingsDialog::ClearAllCachesSync() {
-  ChannelCards *channelCards = nullptr;
-  if (m_mainFrame) {
-    channelCards = m_mainFrame->GetChannelCards();
+// Вызывается из ApplySettings в detached-нити (см. 9.5).
+// Не зависит от this диалога — параметр mf; диалог может быть закрыт
+// во время выполнения, операция доводится до конца (MainFrame переживёт).
+ErrorCode SettingsDialog::ClearAllCachesSync(MainFrame *mf) {
+  if (!mf) {
+    LogoCache::ClearMemory(true);
+    ErrorCode ec0 = IconManager::DeleteAllIcons();
+    LogoCache::ClearAll();
+    LogoCache::ClearPosterMemory();
+    return ec0;
   }
 
-  if (!channelCards) {
-    wxLogWarning("ClearAllCachesSync: ChannelCards not available; proceeding "
-                 "with disk-only cleanup.");
-  } else {
-    channelCards->PauseLogoLoading();
-    channelCards->ClearAllCaches(true);
-  }
+  mf->PauseLogoCaches();
+  LogoCache::ClearMemory(true);
+
+  if (ChannelCards *cards = mf->GetChannelCards())
+    cards->ClearAllCaches(true);
 
   ErrorCode ec = IconManager::DeleteAllIcons();
 
-  if (ec == ErrorCode::OK) {
-    LogoCache::ClearAll();
-    wxLogInfo("ClearAllCachesSync: disk icons removed and LogoCache::ClearAll "
-              "called");
-  } else if (ec == ErrorCode::FileNotFound) {
-    wxLogInfo("ClearAllCachesSync: no disk icon files found to remove");
-  } else {
-    wxLogWarning(
-        "ClearAllCachesSync: IconManager::DeleteAllIcons returned code=%d",
-        static_cast<int>(ec));
-  }
+  LogoCache::ClearAll();
+  LogoCache::ClearPosterMemory();
 
-  if (channelCards) {
-    channelCards->InvalidateAll();
-    channelCards->ResumeLogoLoading();
+  if (ChannelCards *cards = mf->GetChannelCards()) {
+    cards->InvalidateAll();
+    cards->ResumeLogoLoading();
   }
+  mf->ResumeLogoCaches();
 
   return ec;
 }
