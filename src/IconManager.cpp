@@ -87,6 +87,22 @@ void RemoveFileIfExists(const wxString &path) {
     wxRemoveFile(path);
 }
 
+// Update atime manually — defense against noatime mount (relatime updates
+// atime itself once per day). Called after successful decode so TTL sweep
+// sees the file as fresh.
+void TouchAtime(const std::string &path) {
+#if !defined(_WIN32)
+  struct timespec times[2];
+  times[0].tv_sec = time(nullptr);
+  times[0].tv_nsec = 0;
+  times[1].tv_sec = 0;
+  times[1].tv_nsec = UTIME_OMIT;
+  utimensat(AT_FDCWD, path.c_str(), times, 0);
+#else
+  (void)path;
+#endif
+}
+
 // Negative cache: RAM-карта активных маркеров. Диск — источник истины,
 // карта заполняется лениво, снимается всеми путями удаления маркеров.
 struct MarkerInfo {
@@ -386,6 +402,7 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
               }
               // Успех → маркеры канала больше не актуальны
               ClearChannelMarkers(markerPath);
+              TouchAtime(svgPath);
               SafeCallReady(cb, bmp);
             });
         asyncStarted = true;
@@ -416,6 +433,7 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
         return wxImage();
       }
       ClearChannelMarkers(markerPath);
+      TouchAtime(pngPath);
       return img;
     }
   }
@@ -440,6 +458,7 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
         return wxImage();
       }
       ClearChannelMarkers(markerPath);
+      TouchAtime(webpPath);
       return img;
     }
   }

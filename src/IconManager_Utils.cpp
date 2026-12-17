@@ -409,3 +409,80 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
   }
   MarkerIndexPurgePlaylist(safePlaylist);
 }
+
+size_t IconManager::SweepStaleIcons(int ttlDays) {
+  if (ttlDays <= 0)
+    return 0;
+
+  namespace fs = std::filesystem;
+  const time_t threshold =
+      time(nullptr) - static_cast<time_t>(ttlDays) * 86400;
+  const fs::path iconsBase = ToFsPath(GetCacheDir()) / "icons";
+  std::error_code ec;
+  if (!fs::exists(iconsBase, ec) || ec)
+    return 0;
+
+  static const char *kBaseExts[] = {".webp", ".png", ".svg"};
+  static const char *kSiblingExts[] = {".marker", ".marker.retry",
+                                       ".marker.5xx"};
+  size_t removed = 0;
+
+  try {
+    for (auto &plDir : fs::directory_iterator(
+             iconsBase, fs::directory_options::skip_permission_denied)) {
+      if (!plDir.is_directory())
+        continue;
+      const fs::path origDir = plDir.path() / "original";
+      std::error_code ec2;
+      if (!fs::exists(origDir, ec2) || ec2)
+        continue;
+
+      for (auto &entry : fs::directory_iterator(
+               origDir, fs::directory_options::skip_permission_denied)) {
+        if (!entry.is_regular_file())
+          continue;
+
+        const std::string fn = entry.path().filename().string();
+        std::string baseName;
+        bool isBase = false;
+        for (const char *ext : kBaseExts) {
+          const std::string e(ext);
+          if (fn.size() > e.size() &&
+              fn.compare(fn.size() - e.size(), e.size(), e) == 0) {
+            baseName = fn.substr(0, fn.size() - e.size());
+            isBase = true;
+            break;
+          }
+        }
+        if (!isBase)
+          continue;
+
+        struct stat st;
+        if (stat(entry.path().c_str(), &st) != 0)
+          continue;
+        if (st.st_atime > threshold)
+          continue; // fresh — keep
+
+        // stale → delete base + siblings
+        for (const char *ext : kBaseExts) {
+          const fs::path p = origDir / (baseName + ext);
+          std::error_code rmEc;
+          fs::remove(p, rmEc);
+        }
+        for (const char *ext : kSiblingExts) {
+          const fs::path p = origDir / (baseName + ext);
+          std::error_code rmEc;
+          fs::remove(p, rmEc);
+        }
+        ++removed;
+      }
+    }
+  } catch (const fs::filesystem_error &e) {
+    LOG_WARN("IconManager::SweepStaleIcons: %s", e.what());
+  }
+
+  if (removed > 0)
+    LOG_INFO("IconManager::SweepStaleIcons: removed %zu stale icons "
+             "(ttl=%d days)", removed, ttlDays);
+  return removed;
+}

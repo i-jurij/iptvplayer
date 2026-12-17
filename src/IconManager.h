@@ -76,6 +76,12 @@ public:
 
   // Удаляет все иконки (вся папка icons)
   static ErrorCode DeleteAllIcons();
+
+  // Удалить иконки, не читанные ttlDays дней (по st_atime). Обходит
+  // icons/*/original/, для базы (.webp/.png/.svg) старше threshold —
+  // удаляет базу + siblings (.marker/.marker.retry/.marker.5xx).
+  // Возвращает число удалённых баз. Вызывать из фонового потока.
+  static size_t SweepStaleIcons(int ttlDays);
   // Очистка иконок плейлиста: удаляет орфанов (файлы каналов, которых нет
   // в списке) всех типов — .webp/.png/.svg и их маркеры. За один проход
   // по каталогу, с классификацией по суффиксу.

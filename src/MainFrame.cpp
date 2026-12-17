@@ -243,6 +243,20 @@ MainFrame::MainFrame(Application *app)
       self->OnXtreamCatalogAutoUpdated(uuid, mask);
     });
   }
+
+  // TTL sweep stale icons: однократно на старте. Асинхронно — не блокируем
+  // UI файловым обходом. TTL из конфига (icon_ttl_days, default 30; 0 = off).
+  // Покрывает: legacy icons/default/, legacy season_<num>.webp, orphan
+  // VOD/Series (удалённые из БД), orphans пропущенные DeletePlaylistIcons.
+  {
+    auto *cfg = getConfigManager();
+    int ttlDays = cfg ? cfg->getInt("icon_ttl_days", 30) : 30;
+    if (ttlDays > 0) {
+      std::thread([ttlDays]() {
+        IconManager::SweepStaleIcons(ttlDays);
+      }).detach();
+    }
+  }
 }
 
 MainFrame::~MainFrame() {
@@ -556,7 +570,7 @@ void MainFrame::SaveXtreamContext(int pageIndex) {
                 static_cast<int>(m_currentVodStreamId));
   }
   else if (pageIndex == m_seriesPageIdx && m_seriesPanel) {
-    LOG_INFO("SaveXtreamContext SERIES: catId=%d mode=%d sort=%d seriesId=%lld season=%d level=%d",
+    LOG_DEBUG("SaveXtreamContext SERIES: catId=%d mode=%d sort=%d seriesId=%lld season=%d level=%d",
              m_seriesPanel->GetCurrentCategoryId(),
              static_cast<int>(m_seriesPanel->GetListMode()),
              static_cast<int>(m_seriesPanel->GetSortMode()),

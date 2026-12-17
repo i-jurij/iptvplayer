@@ -112,7 +112,7 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
                                const std::string &mediaKey,
                                const std::string &url, int targetW, int targetH,
                                const wxColour &bgColor, LogoCallback cb,
-                               double scaleFactor) {
+                               double scaleFactor, int priority) {
   if (targetW <= 0 || targetH <= 0 || url.empty()) {
     if (cb && wxTheApp)
       wxTheApp->CallAfter([cb]() { cb(nullptr); });
@@ -124,6 +124,11 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
       std::max(100, static_cast<int>(std::round(scaleFactor * 100.0)));
   const std::string key =
       MakePosterKey(playlist, mediaKey, url, targetW, targetH, scale100);
+
+  // wxColour is ref-counted COW (non-atomic m_count). Capturing by value
+  // into the worker-thread lambda races copy/destroy between threads.
+  // Extract RGB (plain uint32) and reconstruct wxColour on the UI thread.
+  const uint32_t bgRgb = bgColor.GetRGB();
 
   {
     std::lock_guard<std::mutex> lock(s_posterMutex);
@@ -178,7 +183,7 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
         }
 
         wxBitmap scaled =
-            ScalePosterToTarget(master, targetW, targetH, bgColor);
+            ScalePosterToTarget(master, targetW, targetH, wxColour(bgRgb));
         LogoBitmapPtr ptr;
         if (scaled.IsOk())
           ptr = std::make_shared<wxBitmap>(std::move(scaled));
@@ -204,5 +209,6 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
             }
           }
         }
-      });
+      },
+      priority);
 }

@@ -65,11 +65,12 @@ public:
   // mediaKey = "vod:<id>" / "series:<id>" — не имя канала.
   // Загрузка через IconManager::EnsureIconAsync (тот же мастер-кэш на
   // диске, псевдо-канал = mediaKey).
+  // priority: 0 = visible (RenderTile, VodInfo), 1 = prefetch (WarmUpTiles).
   static void GetPosterAsync(const std::string &playlist,
                              const std::string &mediaKey,
                              const std::string &url, int targetW, int targetH,
                              const wxColour &bgColor, LogoCallback cb,
-                             double scaleFactor = 1.0);
+                             double scaleFactor = 1.0, int priority = 0);
 
   static LogoBitmapPtr GetCachedPosterPtr(const std::string &key);
   static std::string MakePosterKey(const std::string &playlist,

@@ -746,6 +746,112 @@ void PosterCards::SetTotalCount(size_t total) {
             m_channels.size());
 }
 
+void PosterCards::WarmUpTiles() {
+  if (!IsShownOnScreen())
+    return;
+
+  wxLongLong now = wxGetUTCTimeMillis();
+  if (now < m_skipWarmupUntil)
+    return;
+
+  if (m_loadingPaused.load(std::memory_order_relaxed))
+    return;
+
+  auto *mf = GetMainFrame();
+  if (!mf || !mf->AreLogosEnabled())
+    return;
+
+  if (m_items.empty() || m_cols <= 0 || m_rowH <= 0)
+    return;
+
+  // Empty playlist would route every request through GetIconPath("") →
+  // icons/default/original/ — bail out before that.
+  if (m_playlistName.empty())
+    return;
+
+  int sx = 0, sy = 0;
+  GetViewStart(&sx, &sy);
+  int px = 1, py = 1;
+  GetScrollPixelsPerUnit(&px, &py);
+  if (py <= 0)
+    py = 1;
+
+  const int scrollY = sy * py;
+  const int clientH = GetClientSize().GetHeight();
+
+  // Prefetch depth: 3 screens ahead. One screen was too shallow to be
+  // noticeable on a cold cache (network download ~100ms+/tile). Backward
+  // stays one screen: scrolling up almost always hits the warm RAM LRU
+  // (~300 tiles), so deep backward prefetch is wasted requests.
+  constexpr int kPrefetchScreensAhead = 3;
+  const int rowsPerScreen = std::max(1, clientH / m_rowH);
+  int firstRow = scrollY / m_rowH - rowsPerScreen;
+  int lastRow = (scrollY + clientH) / m_rowH +
+                rowsPerScreen * kPrefetchScreensAhead;
+  if (firstRow < 0)
+    firstRow = 0;
+
+  const int totalRows = static_cast<int>(
+      (m_items.size() + static_cast<size_t>(m_cols) - 1) /
+      static_cast<size_t>(m_cols));
+  if (lastRow >= totalRows)
+    lastRow = totalRows - 1;
+
+  const double cs = m_contentScale;
+  const int physW = std::max(1, static_cast<int>(std::round(m_cardW * cs)));
+  const int physH = std::max(1, static_cast<int>(std::round(m_logoH * cs)));
+  const int scale100 =
+      std::max(100, static_cast<int>(std::round(cs * 100.0)));
+  const wxColour bg = LogoCache::GetDefaultCardBgColor();
+
+  const int winId = GetId();
+
+  for (int row = firstRow; row <= lastRow; ++row) {
+    for (int col = 0; col < m_cols; ++col) {
+      const int index = row * m_cols + col;
+      if (index >= static_cast<int>(m_items.size()))
+        break;
+
+      const PosterItem &item = m_items[index];
+      if (item.posterUrl.empty())
+        continue;
+
+      const std::string key = LogoCache::MakePosterKey(
+          m_playlistName, item.mediaKey, item.posterUrl, physW, physH,
+          scale100);
+
+      if (LogoCache::GetCachedPosterPtr(key))
+        continue;
+
+      if (!m_requestedPosters.insert(key).second)
+        continue; // уже в полёте (RenderTile или другой WarmUpTiles)
+
+      const std::string mediaKey = item.mediaKey;
+
+      LogoCache::GetPosterAsync(
+          m_playlistName, mediaKey, item.posterUrl, physW, physH, bg,
+          [winId, key, mediaKey](LogoCache::LogoBitmapPtr bmp) {
+            CallAfterSafeById(
+                winId, [key, mediaKey, bmp = std::move(bmp)](wxWindow *w) {
+                  auto *self = dynamic_cast<PosterCards *>(w);
+                  if (!self)
+                    return;
+                  self->m_requestedPosters.erase(key);
+                  if (!bmp || !bmp->IsOk())
+                    return;
+                  auto it = self->m_mediaKeyToIndex.find(mediaKey);
+                  if (it == self->m_mediaKeyToIndex.end())
+                    return; // список успел измениться (SetItems/AppendItems)
+                  const size_t idx = it->second;
+                  self->RenderTile(idx);
+                  self->MarkCardDirty(static_cast<int>(idx));
+                });
+          },
+          cs, /*priority=*/1);
+    }
+  }
+}
+
 void PosterCards::OnNearBottom() {
   if (!m_loadMoreCallback || m_loadMoreInFlight)
     return;

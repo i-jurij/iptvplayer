@@ -1225,9 +1225,14 @@ void SeriesPanel::OnSeasonSelected(const std::string &mediaKey,
                                    size_t /*index*/) {
   if (mediaKey.size() <= 7 || mediaKey.compare(0, 7, "season:") != 0)
     return;
+  // Support both old "season:<num>" and new "season:<sid>:<num>".
+  // rfind(':') returns last ':': position 6 for old, position N for new.
+  const size_t lastColon = mediaKey.rfind(':');
+  if (lastColon == std::string::npos)
+    return;
   int seasonNumber = 0;
   try {
-    seasonNumber = std::stoi(mediaKey.substr(7));
+    seasonNumber = std::stoi(mediaKey.substr(lastColon + 1));
   } catch (...) {
     return;
   }
