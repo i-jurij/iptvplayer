@@ -104,6 +104,7 @@ protected:
   void RenderTile(size_t index) override;
   void UpdateLayout() override;
   void OnPaint(wxPaintEvent &evt) override;
+  void OnThemeChanged() override;
   wxBitmap GetStarBitmap(const Channel &ch) const override;
   void OnCardClick(size_t index, bool fav, const wxRect &rect) override;
   void OnContextMenu(wxContextMenuEvent &evt);

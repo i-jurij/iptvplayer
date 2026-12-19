@@ -395,9 +395,9 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
           fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0) {
         const std::string chan = fn.substr(0, fn.size() - suffix.size());
         const bool isValid = validSet.count(chan) != 0;
-        bool remove = !isValid;
-        // Перманент-маркер живого канала: только по флагу — после
-        // обновления плейлиста URL могли измениться, даём свежую попытку.
+        const bool isPoster =
+            chan.rfind("vod_", 0) == 0 || chan.rfind("series_", 0) == 0;
+        bool remove = !isValid && !isPoster;
         if (!remove && clearPermanentForValid && suffix == ".marker")
           remove = true;
         if (remove)

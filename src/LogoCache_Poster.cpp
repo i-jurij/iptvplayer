@@ -28,6 +28,11 @@ std::unordered_map<std::string, PendingPoster> s_posterPending;
 
 constexpr size_t kMaxPendingPerKey = 16;
 
+// Poster cache generation: ++ in ClearPosterMemory. A request started
+// before clear must not put a bitmap with old bgColor into cache and
+// must not resolve the new request's pending for the same key.
+std::atomic<uint64_t> s_posterGen{0};
+
 wxBitmap ScalePosterToTarget(const wxImage &master, int targetW, int targetH,
                              const wxColour &bgColor) {
   if (!master.IsOk() || targetW <= 0 || targetH <= 0)
@@ -89,6 +94,7 @@ void LogoCache::SetPosterCacheLimits(size_t maxPosters) {
 }
 
 void LogoCache::ClearPosterMemory() {
+  s_posterGen.fetch_add(1, std::memory_order_relaxed);
   std::vector<LogoCallback> pending;
   {
     std::lock_guard<std::mutex> lock(s_posterMutex);
@@ -159,12 +165,16 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
       pending.callbacks.push_back(cb);
   }
 
+  const uint64_t gen = s_posterGen.load(std::memory_order_relaxed);
+
   IconManager::EnsureIconAsync(
       playlist, mediaKey, url, [=](const wxImage &master) {
         if (!master.IsOk() || master.GetWidth() < 2 || master.GetHeight() < 2) {
           std::vector<LogoCallback> cbs;
           {
             std::lock_guard<std::mutex> lock(s_posterMutex);
+            if (gen != s_posterGen.load(std::memory_order_relaxed))
+              return; // cache cleared: result stale, pending belongs to another
             auto it = s_posterPending.find(key);
             if (it != s_posterPending.end()) {
               cbs.swap(it->second.callbacks);
@@ -191,6 +201,8 @@ void LogoCache::GetPosterAsync(const std::string &playlist,
         std::vector<LogoCallback> cbs;
         {
           std::lock_guard<std::mutex> lock(s_posterMutex);
+          if (gen != s_posterGen.load(std::memory_order_relaxed))
+            return; // cache cleared: don't put old bgColor into cache
           auto it = s_posterPending.find(key);
           if (it != s_posterPending.end()) {
             cbs.swap(it->second.callbacks);

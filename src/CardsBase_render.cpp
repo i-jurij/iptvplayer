@@ -1,4 +1,5 @@
 #include "CardsBase.h"
+#include "LogControl.h"
 #include "LogoCache.h"
 #include "Profiler.h"
 #include "Utils.h"
@@ -372,6 +373,20 @@ void CardsBase::OnRedrawTimer(wxTimerEvent &) {
 
 void CardsBase::OnPaint(wxPaintEvent &) {
   PROFILE_SCOPE("OnPaint");
+  const int dark = ShouldUseDarkColors() ? 1 : 0;
+  if (m_tileThemeDark != dark) {
+    const bool first = (m_tileThemeDark < 0);
+    m_tileThemeDark = dark;
+    if (!first) {
+      LOG_DEBUG("CardsBase: theme changed -> rebuild tiles");
+      ClearAllCaches(true);
+      // BG placeholder checked only by cs and size (RenderTile) —
+      // theme not in its key, clear explicitly.
+      m_cachedTileBG = wxBitmap();
+      m_cachedTileBG_CS = 0.0;
+      OnThemeChanged();
+    }
+  }
 
   int sx, sy;
   GetViewStart(&sx, &sy);

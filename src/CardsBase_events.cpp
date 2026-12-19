@@ -108,9 +108,12 @@ void CardsBase::OnMouseDown(wxMouseEvent &evt) {
 }
 
 void CardsBase::OnResize(wxSizeEvent &evt) {
-  evt.Skip();
-  // ClearAllCaches на resize не нужен
+  evt.Skip(); // wx native scrollbars adjustment — always
+  const wxSize sz = GetClientSize();
+  if (m_cols > 0 && sz == m_lastLayoutClientSize)
+    return; // size unchanged — layout already current
   if (IsShown()) {
+    m_lastLayoutClientSize = sz;
     UpdateLayout();
     InitLRULimits();
   } else {
@@ -119,8 +122,8 @@ void CardsBase::OnResize(wxSizeEvent &evt) {
       auto *self = dynamic_cast<CardsBase *>(w);
       if (!self)
         return;
-
       if (self->IsShown()) {
+        self->m_lastLayoutClientSize = self->GetClientSize();
         self->UpdateLayout();
         self->InitLRULimits();
       }

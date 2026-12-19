@@ -153,6 +153,12 @@ void PosterCards::SortItems(SortComparator comp) {
   for (const auto &item : m_items)
     m_channels.push_back(ConvertToChannel(item));
 
+  // Indices moved — tiles (key=index) no longer match items.
+  // ClearAllCaches was unconditional in old UpdateLayout.
+  // m_requestedPosters stays: poster key is mediaKey-based, callback
+  // finds new index through m_mediaKeyToIndex — dedup preserved.
+  ClearAllCaches(true);
+
   const int winId = this->GetId();
   CallAfterSafeById(winId, [winId](wxWindow *w) {
     auto *self = dynamic_cast<PosterCards *>(w);
@@ -186,6 +192,14 @@ void PosterCards::RefreshPosterLayout() {
 }
 
 void PosterCards::UpdateLayout() {
+  // Geometry before recalc. Tiles, icons, and in-flight poster keys
+  // depend only on cardW/cardH/iconSizeDip/content scale. logoW/logoH
+  // come from the same breakpoints as cardW/cardH, so no separate compare.
+  const int oldCardW = m_cardW;
+  const int oldCardH = m_cardH;
+  const int oldIconSizeDip = m_iconSizeDip;
+  const double oldCS = m_contentScale;
+
   int clientW = GetClientSize().GetWidth();
   if (clientW <= 0)
     clientW = 800;
@@ -262,18 +276,22 @@ void PosterCards::UpdateLayout() {
                        static_cast<size_t>(m_cols);
   const int totalH = static_cast<int>(rows) * m_rowH;
   SetVirtualSize(totalW, totalH);
-
   m_contentScale = GetContentScale(this);
-
-  ClearAllCaches(true);
-  m_requestedPosters.clear();
-
-  m_iconsScale = 0.0;
-  m_favFilledScaled = wxBitmap();
-  m_watchFilledScaled = wxBitmap();
-  m_favOutlineScaled = wxBitmap();
-  m_watchOutlineScaled = wxBitmap();
-
+  // Reset only on geometry/DPI change. Full set clears its own caches
+  // in SetItems; resorting clears in SortItems; theme change clears
+  // in OnThemeChanged. AppendItems doesn't reorder indices, and tiles
+  // (key=index) are positioned in OnPaint by current m_cols/m_rowH,
+  // so m_cols changes don't invalidate existing tiles.
+  if (oldCardW != m_cardW || oldCardH != m_cardH ||
+      oldIconSizeDip != m_iconSizeDip || oldCS != m_contentScale) {
+    ClearAllCaches(true);
+    m_requestedPosters.clear();
+    m_iconsScale = 0.0;
+    m_favFilledScaled = wxBitmap();
+    m_watchFilledScaled = wxBitmap();
+    m_favOutlineScaled = wxBitmap();
+    m_watchOutlineScaled = wxBitmap();
+  }
   Refresh(false);
 
   if (m_hoverIndex >= static_cast<int>(m_channels.size())) {
@@ -579,6 +597,20 @@ void PosterCards::OnPaint(wxPaintEvent &evt) {
   wxCoord tw = 0, th = 0;
   dc.GetTextExtent(m_emptyMessage, &tw, &th);
   dc.DrawText(m_emptyMessage, (sz.x - tw) / 2, (sz.y - th) / 2);
+}
+
+void PosterCards::OnThemeChanged() {
+  // On top of base clear: dedup in-flight, scaled icons, and RAM poster
+  // cache. Letterbox bgColor is baked into ScalePosterToTarget, and
+  // MakePosterKey doesn't include color — without reset old-color
+  // bars would persist.
+  m_requestedPosters.clear();
+  m_iconsScale = 0.0;
+  m_favFilledScaled = wxBitmap();
+  m_watchFilledScaled = wxBitmap();
+  m_favOutlineScaled = wxBitmap();
+  m_watchOutlineScaled = wxBitmap();
+  LogoCache::ClearPosterMemory();
 }
 
 void PosterCards::EnsureScaledIcons() {

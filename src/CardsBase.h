@@ -129,6 +129,13 @@ protected:
   // UpdateLayout().
   double m_contentScale = 1.0;
 
+  // Тема, при которой построен текущий tile-кэш: -1 = ещё не строили,
+  // 0 = light, 1 = dark. Тайлы запекают тему в пиксели, событие смены
+  // темы до дочерних окон не доходит — ловим в OnPaint.
+  int m_tileThemeDark = -1;
+  // Хук наследникам: свои кэши поверх базовых.
+  virtual void OnThemeChanged() {}
+
   // Кэш тайлов карточек (один размер — один слой). LRU-порядок поддерживается
   // автоматически (LruCache); при смене breakpoint или scale — полная очистка.
   LruCache<size_t, LogoCache::LogoBitmapPtr> m_tileCache{300};
@@ -283,6 +290,11 @@ protected:
   // card size or content scale change in RenderTile().
   wxBitmap m_cachedTileBG;
   double m_cachedTileBG_CS = 0.0;
+
+  // Client size for which layout is already computed. Empty resizes
+  // (splitter / Layout() / page show fire in batches) must not
+  // re-run UpdateLayout: data and DPI arrive through their own paths.
+  wxSize m_lastLayoutClientSize{-1, -1};
 
   // throttling
   wxTimer m_logoTimer;
