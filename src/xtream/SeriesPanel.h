@@ -59,9 +59,10 @@ public:
   void Reset();
   void ClearPlayingState();
   void FocusSearch();
-  // Set keyboard focus to the first series poster (used when the Series tab
-  // becomes active). No-op when the list is empty or not shown.
-  void FocusFirstPoster();
+  void FocusByMediaKey(int64_t seriesId);   // 0 — first poster
+  void RestoreInfoPanel(int64_t seriesId);
+  void ConsumePendingFocus();               // SeriesList only; empty cards — pending waits
+  void FocusRestoreIfPending();             // pending only, no fallback (for Back)
   PosterCards* GetCards() const { return m_cards; }
 
   Level CurrentLevel() const { return m_level; }
@@ -140,6 +141,8 @@ private:
    void OnPlayTrailer(const std::string &url, const std::string &title);
 
    void DrillIntoSeries(int64_t seriesId, const wxString &seriesName);
+   void LoadMoreUntilKey(const std::string &key, int stepsLeft,
+                         const std::string &plUuid);
   void PopulateSeasonsCards();
   void PopulateEpisodesList(int seasonNumber);
    void PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
@@ -198,6 +201,9 @@ private:
   // слот. Серия быстрых кликов даёт ровно один fetch (последний элемент).
   wxTimer m_infoDebounce;
   int64_t m_pendingInfoSeriesId = 0; // id, ожидающий старта (0 = нет)
+  int64_t m_pendingFocusSeriesId = 0;
+  bool m_infoShownOk = false; // info реально показан (не «Failed to load…»)
+  int m_focusLoadGen = 0;     // поколение цепочки; ++ в Reset()
 
   // Playback started — VodInfo may be stale on return. Flag is set in
   // PlayEpisode(), consumed in OnActivated() or PopAndRestore()

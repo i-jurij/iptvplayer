@@ -24,6 +24,7 @@
 #include <wx/weakref.h>
 
 #include <atomic>
+#include <algorithm>
 #include <thread>
 #include <unordered_set>
 
@@ -692,7 +693,7 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
       }
     }
     if (m_moviesCards)
-      m_moviesCards->SetFocusIgnoringChildren();
+      CallAfter([this]() { ConsumeMoviesFocusRestore(); });
     return;
   }
 
@@ -717,16 +718,29 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
   // LoadVodPage.
   PopulateMoviesCategories();
   if (!m_moviesCategoryIds.empty()) {
-    m_currentVodCategoryId = m_moviesCategoryIds[0];
+    const bool keep = std::find(m_moviesCategoryIds.begin(),
+                                m_moviesCategoryIds.end(),
+                                m_currentVodCategoryId) !=
+                      m_moviesCategoryIds.end();
+    if (!keep)
+      m_currentVodCategoryId = m_moviesCategoryIds[0];
+    for (size_t i = 0; i < m_moviesCategoryIds.size(); ++i)
+      if (m_moviesCategoryIds[i] == m_currentVodCategoryId) {
+        if (m_moviesCategoryChoice)
+          m_moviesCategoryChoice->SetSelection(static_cast<int>(i));
+        break;
+      }
     LoadVodPage(true);
     CallAfter([this]() {
       if (m_moviesCards)
-        m_moviesCards->SetFocusIgnoringChildren();
+        ConsumeMoviesFocusRestore();
     });
   }
 }
 
 void MainFrame::ResetMoviesState() {
+  m_moviesFocusRestoreKey.clear();
+  ++m_loadMoreGen; // обрываем цепочку (cache clear / смена ПЛ)
   m_moviesAutoRefreshStarted = false;
   if (m_moviesInfo)
     m_moviesInfo->Clear();
@@ -874,10 +888,34 @@ void MainFrame::OnMoviesRefreshCatalog(wxCommandEvent &) {
         s->SetStatusText(_U("Movies: catalog refreshed."), 0);
         s->PopulateMoviesCategories();
         if (!s->m_moviesCategoryIds.empty()) {
-          s->m_currentVodCategoryId = s->m_moviesCategoryIds[0];
+          const bool keep = std::find(s->m_moviesCategoryIds.begin(),
+                                      s->m_moviesCategoryIds.end(),
+                                      s->m_currentVodCategoryId) !=
+                            s->m_moviesCategoryIds.end();
+          if (!keep)
+            s->m_currentVodCategoryId = s->m_moviesCategoryIds[0];
+          for (size_t i = 0; i < s->m_moviesCategoryIds.size(); ++i)
+            if (s->m_moviesCategoryIds[i] == s->m_currentVodCategoryId) {
+              if (s->m_moviesCategoryChoice)
+                s->m_moviesCategoryChoice->SetSelection(static_cast<int>(i));
+              break;
+            }
+          // LoadVodPage(true) стирает info, LoadMoviesRecentlyAdded ещё и
+          // обнуляет current — сохраняем и возвращаем показанный фильм.
+          const int64_t infoId = s->m_currentVodStreamId;
           s->LoadVodPage(true);
-          if (s->m_moviesCards)
-            s->m_moviesCards->FocusFirst();
+          if (infoId > 0) {
+            s->m_currentVodStreamId = infoId;
+            if (!s->ShowVodInfoFromDb(infoId)) {
+              s->m_pendingVodStreamId = infoId;
+              s->m_moviesInfoDebounce.StartOnce(200);
+            }
+          }
+          s->CallAfter([weak = wxWeakRef<MainFrame>(s)]() {
+            auto *self = weak.get();
+            if (self && !self->IsBeingDeleted())
+              self->ConsumeMoviesFocusRestore();
+          });
         }
       });
 
@@ -1428,17 +1466,11 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
   }
 
   m_seriesPanel->OnActivated();
-
-  // If cards are already loaded — just move wxWindow keyboard focus.
-  if (m_seriesPanel->GetCards() &&
-      !m_seriesPanel->GetCards()->GetMediaKey(0).empty()) {
-    m_seriesPanel->GetCards()->SetFocusIgnoringChildren();
-    return;
-  }
-
+  // Карточек ещё нет — ConsumePendingFocus не съест pending;
+  // refresh-completion / auto-update вызовут её повторно.
   CallAfter([this]() {
     if (m_seriesPanel)
-      m_seriesPanel->FocusFirstPoster();
+      m_seriesPanel->ConsumePendingFocus();
   });
 }
 
@@ -1618,10 +1650,36 @@ void MainFrame::OnXtreamCatalogAutoUpdated(const std::string &uuid, int mask) {
   if (mask & 2) {
     if (m_moviesPanelCreated) {
       PopulateMoviesCategories();
-      if (m_notebook && m_notebook->GetSelection() == m_moviesPageIdx &&
-          !m_moviesCategoryIds.empty()) {
-        m_currentVodCategoryId = m_moviesCategoryIds[0];
-        LoadVodPage(true);
+      if (!m_moviesCategoryIds.empty()) {
+        const bool keep = std::find(m_moviesCategoryIds.begin(),
+                                    m_moviesCategoryIds.end(),
+                                    m_currentVodCategoryId) !=
+                          m_moviesCategoryIds.end();
+        if (!keep)
+          m_currentVodCategoryId = m_moviesCategoryIds[0];
+        // Синхронизация вне проверки активности: populate ставит
+        // SetSelection(0), а следующий заход уйдёт в раннюю ветку.
+        for (size_t i = 0; i < m_moviesCategoryIds.size(); ++i)
+          if (m_moviesCategoryIds[i] == m_currentVodCategoryId) {
+            if (m_moviesCategoryChoice)
+              m_moviesCategoryChoice->SetSelection(static_cast<int>(i));
+            break;
+          }
+        if (m_notebook && m_notebook->GetSelection() == m_moviesPageIdx) {
+          const int64_t infoId = m_currentVodStreamId;
+          LoadVodPage(true);
+          if (infoId > 0) {
+            m_currentVodStreamId = infoId;
+            if (!ShowVodInfoFromDb(infoId)) {
+              m_pendingVodStreamId = infoId;
+              m_moviesInfoDebounce.StartOnce(200);
+            }
+          }
+          CallAfter([this]() {
+            if (m_moviesCards)
+              ConsumeMoviesFocusRestore();
+          });
+        }
       }
     }
   }
@@ -1630,6 +1688,10 @@ void MainFrame::OnXtreamCatalogAutoUpdated(const std::string &uuid, int mask) {
         m_notebook->GetSelection() == m_seriesPageIdx) {
       m_seriesPanel->OnActivated();
     }
+    CallAfter([this]() {
+      if (m_seriesPanel)
+        m_seriesPanel->ConsumePendingFocus();
+    });
   }
 }
 
@@ -1767,19 +1829,153 @@ void MainFrame::UpdateMoviesInfoLabel() {
     p->Layout();
 }
 
+void MainFrame::ConsumeMoviesFocusRestore() {
+  if (!m_moviesCards)
+    return;
+  if (m_moviesCards->GetMediaKey(0).empty())
+    return; // данных ещё нет — ключ ждёт
+
+  const std::string key = m_moviesFocusRestoreKey;
+  m_moviesFocusRestoreKey.clear();
+  if (key.empty()) {
+    m_moviesCards->SetFocusIgnoringChildren();
+    return;
+  }
+
+  const int64_t anchorId = ParseVodMediaKey(key);
+  // Иной фильм уже выбран — restore-фокус неактуален (ДО фокуса).
+  if (m_currentVodStreamId != 0 && m_currentVodStreamId != anchorId) {
+    m_moviesCards->SetFocusIgnoringChildren();
+    return;
+  }
+  if (m_moviesCards->FocusByMediaKey(key)) {
+    // Restore-info мог не отработать (каталог был пуст).
+    if (m_currentVodStreamId == 0) {
+      m_currentVodStreamId = anchorId;
+      if (!ShowVodInfoFromDb(anchorId)) {
+        m_pendingVodStreamId = anchorId;
+        m_moviesInfoDebounce.StartOnce(200);
+      }
+    }
+    return;
+  }
+
+  auto *mgr = getPlaylistManager();
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  auto *db = (mgr && pl) ? mgr->GetXtreamDb(*pl) : nullptr;
+  if (!db || db->GetVod(anchorId).streamId == 0) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  const std::string plUuid = pl->getUniqueId();
+  CallAfter([weak = wxWeakRef<MainFrame>(this), key,
+             gen = m_loadMoreGen, plUuid]() {
+    auto *self = weak.get();
+    if (!self || self->IsBeingDeleted() || gen != self->m_loadMoreGen)
+      return;
+    self->LoadMoreUntilKey(key, 200, plUuid);
+  });
+}
+
+void MainFrame::LoadMoreUntilKey(const std::string &key, int stepsLeft,
+                                 const std::string &plUuid) {
+  if (!m_moviesCards)
+    return;
+  const int64_t anchorId = ParseVodMediaKey(key);
+  if (m_currentVodStreamId != 0 && m_currentVodStreamId != anchorId)
+    return; // пользователь выбрал другой фильм
+  if (stepsLeft <= 0) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  if (m_moviesCards->FocusByMediaKey(key))
+    return;
+  // Ранний выход — только здесь (см. Series-версию).
+  if (anchorId > 0 && m_lastVodStreamId > anchorId) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  if (m_moviesListMode != MoviesListMode::All || !m_moviesSearchQuery.empty() ||
+      m_currentVodCategoryId == kRecentlyAddedCategoryId) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  if (!pl || pl->getUniqueId() != plUuid)
+    return;
+  const size_t before = m_moviesCards->GetChannels().size();
+  if (before == 0) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  LoadVodPage(false);
+  if (m_moviesCards->GetChannels().size() == before) {
+    m_moviesCards->FocusFirst();
+    return;
+  }
+  CallAfter([weak = wxWeakRef<MainFrame>(this), key, stepsLeft,
+             gen = m_loadMoreGen, plUuid]() {
+    auto *self = weak.get();
+    if (!self || self->IsBeingDeleted() || gen != self->m_loadMoreGen)
+      return;
+    self->LoadMoreUntilKey(key, stepsLeft - 1, plUuid);
+  });
+}
+
 void MainFrame::RestoreMoviesContext() {
   auto *cfg = getConfigManager();
   if (!cfg || !m_moviesCategoryChoice)
     return;
 
-  int savedMode = cfg->getInt("last_movies_list_mode", 0);
-  SetMoviesListMode(static_cast<MoviesListMode>(savedMode));
-
-  int savedSort = cfg->getInt("last_movies_sort_mode", 0);
-  m_moviesSortMode = static_cast<MoviesSortMode>(savedSort);
-  if (m_moviesSortChoice) {
-    m_moviesSortChoice->SetSelection(savedSort);
+  // Сортировка ДО SetMoviesListMode: LoadMoviesFavorites/Watchlist зовут
+  // ApplyMoviesSort() синхронно, а в этих режимах populate-путь не
+  // выполняется — сортировка после режима потерялась бы.
+  const int savedSort = cfg->getInt("last_movies_sort_mode", 0);
+  if (savedSort >= 0 && savedSort <= 3) {
+    m_moviesSortMode = static_cast<MoviesSortMode>(savedSort);
+    if (m_moviesSortChoice)
+      m_moviesSortChoice->SetSelection(savedSort);
   }
+
+  const int savedMode = cfg->getInt("last_movies_list_mode", 0);
+  if (savedMode >= 0 && savedMode <= 2)
+    SetMoviesListMode(static_cast<MoviesListMode>(savedMode));
+
+  // Категория ПОСЛЕ режима — намеренно, код не переставлять!
+  // При рестарте m_moviesCategoryIds пуст, LoadVodPage внутри режима —
+  // no-op (cat == 0), populate-путь хендлера не пропускается и дропдаун
+  // наполняется. Перестановка до режима увела бы хендлер в раннюю ветку.
+  m_currentVodCategoryId = cfg->getInt("last_movies_category_id", 0);
+
+  // m_currentVodStreamId обязателен: тик дебаунса снимает pending при
+  // m_pendingVodStreamId != m_currentVodStreamId, а ShowVodInfoFromDb
+  // его не выставляет. SetMoviesListMode выше уже обнулил current.
+  const std::string vodIdStr = cfg->getSetting("last_playing_vod_id", "0");
+  int64_t savedVodId = 0;
+  try {
+    savedVodId = std::stoll(vodIdStr);
+  } catch (...) {
+  }
+  if (savedVodId <= 0)
+    return;
+  m_moviesFocusRestoreKey = "vod:" + std::to_string(savedVodId);
+
+  CallAfter([this, savedVodId]() {
+    if (m_currentVodStreamId != 0)
+      return; // пользователь уже выбрал другой фильм
+    auto *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+    auto *mgr = getPlaylistManager();
+    if (!pl || !mgr)
+      return;
+    auto *db = mgr->GetXtreamDb(*pl);
+    if (!db || db->GetVod(savedVodId).streamId == 0)
+      return; // добор — в ConsumeMoviesFocusRestore
+    m_currentVodStreamId = savedVodId;
+    if (!ShowVodInfoFromDb(savedVodId)) {
+      m_pendingVodStreamId = savedVodId;
+      m_moviesInfoDebounce.StartOnce(200);
+    }
+  });
 }
 
 void MainFrame::RestoreSeriesContext() {
@@ -1816,6 +2012,10 @@ void MainFrame::RestoreSeriesContext() {
   int savedLevel = cfg->getInt("last_series_level", 0);
   if (savedLevel < 0 || savedLevel > 2)
     savedLevel = 0;
+
+  // Info-панель восстанавливаем всегда, включая savedLevel == 0.
+  if (savedSeriesId > 0)
+    m_seriesPanel->RestoreInfoPanel(savedSeriesId);
 
   if (savedSeriesId > 0 && savedLevel > 0) {
     m_seriesPanel->RestoreNavigationState(savedSeriesId, savedSeason,

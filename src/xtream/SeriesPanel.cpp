@@ -23,6 +23,7 @@
 #include <wx/weakref.h>
 
 #include <atomic>
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <thread>
@@ -562,6 +563,7 @@ void SeriesPanel::OnActivated() {
       m_playedFromListId = 0;
       if (sid > 0) {
         m_infoSeriesId = sid;
+        m_currentSeriesId = sid; // инвариант: выравниваем по played id
         if (!ShowSeriesInfoFromDb(sid)) {
           // Cache-miss: армим дебаунс, как в OnSeriesInfoSelected.
           m_pendingInfoSeriesId = sid;
@@ -653,6 +655,9 @@ void SeriesPanel::Reset() {
   m_infoDebounce.Stop();
   m_pendingInfoSeriesId = 0;
   m_activeInfoFetchId = 0;
+  m_pendingFocusSeriesId = 0;
+  m_infoShownOk = false;
+  ++m_focusLoadGen;
   if (m_infoPanel)
     m_infoPanel->Clear();
 
@@ -679,6 +684,10 @@ void SeriesPanel::Reset() {
     m_sortChoice->Enable(true);
   }
   m_sortMode = SeriesSortMode::Default;
+  m_searchDebounce.Stop();
+  m_searchQuery.clear();
+  if (m_search)
+    m_search->ChangeValue("");
 
   m_categoryIds.clear();
   m_currentCategoryId = 0;
@@ -760,6 +769,9 @@ void SeriesPanel::PushCurrentState() {
 
   switch (m_level) {
   case Level::SeriesList:
+    // Записи SeriesList не несут drill-контекста.
+    s.seriesId = 0;
+    s.seriesName.clear();
     s.scrollY = m_cards ? m_cards->GetScrollY() : 0;
     break;
   case Level::Seasons:
@@ -782,11 +794,9 @@ bool SeriesPanel::PopAndRestore() {
   const Level target = static_cast<Level>(s.level);
 
   if (target == Level::SeriesList) {
-    // SeriesList: сброс — список показывает все сериалы, s.seriesId/
-    // s.seriesName не нужны (они относятся к drill-down, из которого
-    // возвращаемся).
-    m_currentSeriesId = 0;
-    m_currentSeriesName.clear();
+    // Инвариант: info-панель продолжает показывать выбранный сериал.
+    m_currentSeriesId = m_infoSeriesId;
+    m_currentSeriesName = m_infoSeriesName;
     m_currentSeasonNumber = 0;
     m_currentSeasons.clear();
     m_currentEpisodes.clear();
@@ -822,6 +832,7 @@ bool SeriesPanel::PopAndRestore() {
     m_playedFromListId = 0;
     if (sid > 0 && m_infoPanel) {
       m_infoSeriesId = sid;
+      m_currentSeriesId = sid; // инвариант: выравниваем по played id
       if (!ShowSeriesInfoFromDb(sid)) {
         // Cache-miss: армим дебаунс, как в OnSeriesInfoSelected.
         m_pendingInfoSeriesId = sid;
@@ -842,6 +853,11 @@ bool SeriesPanel::PopAndRestore() {
         m_seasonsCards->SetScrollY(restoreY);
     });
   }
+  // CallAfter FIFO: сначала SetScrollY(restoreY), затем фокус.
+  // Раньше вставлять нельзя: сохранённый скролл (у синтетического
+  // root = 0) уведёт вид от якоря.
+  if (target == Level::SeriesList)
+    CallAfter([this]() { FocusRestoreIfPending(); });
   return true;
 }
 
@@ -1088,15 +1104,38 @@ void SeriesPanel::OnSeriesSelected(const std::string &mediaKey,
 
 void SeriesPanel::DrillIntoSeries(int64_t seriesId,
                                   const wxString &seriesName) {
+  // Отмена async-фетча предыдущего drill'а: иначе его колбэк пройдёт
+  // проверку m_pendingSeriesId == seriesId и затрёт сезоны нового.
+  if (m_pendingSeriesId != 0) {
+    m_pendingSeriesId = 0;
+    if (m_seasonsActivity) {
+      m_seasonsActivity->Stop();
+      m_seasonsActivity->Hide();
+    }
+    if (m_seasonsBackBtn)
+      m_seasonsBackBtn->Enable(true);
+  }
   m_currentSeriesId = seriesId;
   m_currentSeriesName = seriesName;
   m_currentSeasonNumber = 0;
   m_currentSeasons.clear();
   m_currentEpisodes.clear();
+  m_pendingFocusSeriesId = 0;
 
+  // db-проверка ДО армирования дебаунса: иначе при недоступной БД
+  // таймер уводит в fetch-ветку, а StartSeriesInfoFetch выходит молча.
   auto db = GetDbShared();
   if (!db)
     return;
+
+  // Инвариант: drill мимо info-панели (контекстное меню «Open»).
+  if (m_infoSeriesId != seriesId || !m_infoShownOk) {
+    m_infoSeriesId = seriesId;
+    if (!ShowSeriesInfoFromDb(seriesId)) {
+      m_pendingInfoSeriesId = seriesId;
+      m_infoDebounce.StartOnce(200);
+    }
+  }
 
   const auto existing = db->GetSeasons(seriesId);
   if (!existing.empty()) {
@@ -1108,12 +1147,10 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
     return;
   }
 
-  // Не в БД — async fetch.
   auto *client = GetClient();
   Playlist *pl = GetCurrentPlaylist();
-  if (!client || !pl) {
+  if (!client || !pl)
     return;
-  }
 
   m_pendingSeriesId = seriesId;
   if (m_seasonsActivity) {
@@ -1125,23 +1162,27 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
 
   const Playlist plCopy = *pl;
   wxWeakRef<SeriesPanel> weakThis(this);
-
   std::thread([weakThis, db, client, plCopy, seriesId]() {
     std::atomic<bool> cancel{false};
     const bool ok =
         client->FetchSeriesInfo(plCopy, seriesId, *db, nullptr, cancel);
-
-    auto *self = weakThis.get();
-    if (!self)
-      return;
-
     wxTheApp->CallAfter([weakThis, db, seriesId, ok]() {
       auto *s = weakThis.get();
       if (!s || s->IsBeingDeleted())
         return;
-      if (s->m_pendingSeriesId != seriesId)
+      if (s->m_pendingSeriesId != seriesId) {
+        // Фетч устарел. Спиннер/кнопка принадлежат новому фетчу;
+        // чистим только если pending свободен.
+        if (s->m_pendingSeriesId == 0) {
+          if (s->m_seasonsActivity) {
+            s->m_seasonsActivity->Stop();
+            s->m_seasonsActivity->Hide();
+          }
+          if (s->m_seasonsBackBtn)
+            s->m_seasonsBackBtn->Enable(true);
+        }
         return;
-
+      }
       s->m_pendingSeriesId = 0;
       if (s->m_seasonsActivity) {
         s->m_seasonsActivity->Stop();
@@ -1149,15 +1190,14 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
       }
       if (s->m_seasonsBackBtn)
         s->m_seasonsBackBtn->Enable(true);
-
       if (!ok) {
         LOG_WARN("SeriesPanel: FetchSeriesInfo failed for %lld",
                  static_cast<long long>(seriesId));
+        s->m_infoShownOk = false;
         if (s->m_mainFrame && !s->m_mainFrame->IsBeingDeleted())
           s->m_mainFrame->SetStatusText(_U("Failed to load series info."), 0);
         return;
       }
-
       s->PushCurrentState();
       s->m_currentSeasons = db->GetSeasons(seriesId);
       s->PopulateSeasonsCards();
@@ -1501,9 +1541,25 @@ void SeriesPanel::OnRefreshCatalog(wxCommandEvent &) {
 
         s->PopulateCategories();
         if (!s->m_categoryIds.empty()) {
-          s->m_currentCategoryId = s->m_categoryIds[0];
+          const bool keep = std::find(s->m_categoryIds.begin(),
+                                      s->m_categoryIds.end(),
+                                      s->m_currentCategoryId) !=
+                            s->m_categoryIds.end();
+          if (!keep)
+            s->m_currentCategoryId = s->m_categoryIds[0];
+          // PopulateCategories всегда ставит SetSelection(0) — синхронизируем.
+          for (size_t i = 0; i < s->m_categoryIds.size(); ++i)
+            if (s->m_categoryIds[i] == s->m_currentCategoryId) {
+              if (s->m_categoryChoice)
+                s->m_categoryChoice->SetSelection(static_cast<int>(i));
+              break;
+            }
           s->LoadSeriesPage(true);
-          s->FocusFirstPoster();
+          s->CallAfter([weakThis]() {
+            auto *s2 = weakThis.get();
+            if (s2 && !s2->IsBeingDeleted())
+              s2->ConsumePendingFocus();
+          });
         }
       });
 
@@ -1969,6 +2025,10 @@ void SeriesPanel::PlayNextEpisode() {
   LOG_INFO("SeriesPanel: auto-next %s -> %s (S%dE%d)",
            m_playingEpisodeId.c_str(), nextId.c_str(), nextSeason, nextEpNum);
 
+  // Выравниваем drill-контекст по играющему сериалу.
+  m_currentSeriesId = m_playingSeriesId;
+  m_currentSeriesName =
+      wxString::FromUTF8(db->GetSeries(m_playingSeriesId).name);
   m_currentSeasonNumber = nextSeason;
   PopulateEpisodesList(nextSeason);
   RebuildBreadcrumbs();
@@ -1981,11 +2041,6 @@ void SeriesPanel::FocusSearch() {
     m_search->SetFocus();
     m_search->SelectAll();
   }
-}
-
-void SeriesPanel::FocusFirstPoster() {
-  if (m_cards)
-    m_cards->FocusFirst();
 }
 
 void SeriesPanel::UpdateInfoLabel() {
@@ -2149,22 +2204,23 @@ void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
   const int64_t seriesId = ParseSeriesMediaKey(mediaKey);
   if (seriesId <= 0 || !m_infoPanel)
     return;
-
-  m_infoSeriesId = seriesId;
-
-  // Cache hit — рендер из БД. false также при недоступной БД: тик
-  // перепроверит guards и снимет pending.
-  if (ShowSeriesInfoFromDb(seriesId))
-    return;
-
-  // Info not cached: arm the debounce instead of fetching immediately.
-  // Repeated clicks just overwrite pending and restart the timer —
-  // one fetch for a whole burst of clicks.
-  m_pendingInfoSeriesId = seriesId;
-  m_infoDebounce.StartOnce(200);
+  // Инвариант: выделенный в info сериал = текущий (drill-контекст).
+  m_currentSeriesId = seriesId;
+  if (auto *db = GetDb())
+    m_currentSeriesName = wxString::FromUTF8(db->GetSeries(seriesId).name);
+  // «Уже показан» ≠ «показ провалился»: после ошибки повторный клик
+  // обязан ретраить fetch — панель обещает это текстом.
+  if (m_infoSeriesId != seriesId || !m_infoShownOk) {
+    m_infoSeriesId = seriesId;
+    if (ShowSeriesInfoFromDb(seriesId))
+      return;
+    m_pendingInfoSeriesId = seriesId;
+    m_infoDebounce.StartOnce(200);
+  }
 }
 
 bool SeriesPanel::ShowSeriesInfoFromDb(int64_t seriesId) {
+  m_infoShownOk = false;
   if (seriesId <= 0 || !m_infoPanel)
     return false;
 
@@ -2196,7 +2252,8 @@ bool SeriesPanel::ShowSeriesInfoFromDb(int64_t seriesId) {
   m_infoPanel->SetSeasonEpisodeCounts(seasonCount, episodeCount);
 
   m_infoPanel->SetSeries(series, infoJson, pl->getTitle(), resume);
-  return !infoJson.empty();
+  m_infoShownOk = !infoJson.empty();
+  return m_infoShownOk;
 }
 
 void SeriesPanel::OnInfoDebounceTick(wxTimerEvent &) {
@@ -2233,8 +2290,15 @@ void SeriesPanel::StartSeriesInfoFetch(int64_t seriesId) {
   Playlist *pl = GetCurrentPlaylist();
   auto dbShared = GetDbShared();
   auto *client = GetClient();
-  if (!pl || !client || !dbShared)
+  if (!pl || !client || !dbShared) {
+    m_activeInfoFetchId = 0; // слот не залипает
+    m_infoShownOk = false;
+    if (m_infoPanel)
+      m_infoPanel->ShowStatusMessage(
+          _U("Failed to load info. Click (or press Space) on the "
+             "selected item again to retry."));
     return;
+  }
 
   const std::string plUuid = pl->getUniqueId();
   const Playlist plCopy = *pl;
@@ -2264,6 +2328,7 @@ void SeriesPanel::StartSeriesInfoFetch(int64_t seriesId) {
       if (ok) {
         s->ShowSeriesInfoFromDb(seriesId); // затирает «Loading…»
       } else if (s->m_infoPanel) {
+        s->m_infoShownOk = false;
         s->m_infoPanel->ShowStatusMessage(
             _U("Failed to load info. Click (or press Space) on the "
                "selected item again to retry."));
@@ -2303,6 +2368,17 @@ void SeriesPanel::OnSeriesPlayEpisode(int64_t seriesId, int season,
   Playlist *pl = GetCurrentPlaylist();
   if (!db || !pl || !m_mainFrame)
     return;
+
+  // Инвариант: playback-пути (Enter, dbl-click, info-панель) минуют
+  // DrillIntoSeries — синхронизируем info здесь.
+  if (m_infoSeriesId != seriesId || !m_infoShownOk) {
+    m_infoSeriesId = seriesId;
+    if (!ShowSeriesInfoFromDb(seriesId)) {
+      m_pendingInfoSeriesId = seriesId;
+      m_infoDebounce.StartOnce(200);
+    }
+  }
+  m_pendingFocusSeriesId = 0; // restore-фокус неактуален: явный выбор
 
   auto episodes = db->GetEpisodes(seriesId, season);
   if (episodes.empty()) {
@@ -2364,4 +2440,135 @@ void SeriesPanel::OnPlayTrailer(const std::string &url,
 
   // mediaKey empty — trailer position is not saved.
   m_mainFrame->PlayChannel(ch, 0.0, std::string());
+}
+
+void SeriesPanel::FocusByMediaKey(int64_t seriesId) {
+  if (!m_cards)
+    return;
+  if (seriesId <= 0) {
+    m_cards->FocusFirst(); // якоря нет (первый запуск)
+    return;
+  }
+  const std::string key = "series:" + std::to_string(seriesId);
+  if (m_cards->FocusByMediaKey(key))
+    return;
+  auto *db = GetDb();
+  if (!db || db->GetSeries(seriesId).seriesId == 0) {
+    m_cards->FocusFirst(); // нет в каталоге
+    return;
+  }
+  Playlist *pl = GetCurrentPlaylist();
+  if (!pl) {
+    m_cards->FocusFirst();
+    return;
+  }
+  const std::string plUuid = pl->getUniqueId();
+  CallAfter([weak = wxWeakRef<SeriesPanel>(this), key,
+             gen = m_focusLoadGen, plUuid]() {
+    auto *self = weak.get();
+    if (!self || self->IsBeingDeleted() || gen != self->m_focusLoadGen)
+      return;
+    self->LoadMoreUntilKey(key, 200, plUuid);
+  });
+}
+
+void SeriesPanel::ConsumePendingFocus() {
+  if (m_level != Level::SeriesList)
+    return; // на drill-уровнях pending НЕ съедаем (см. B.8)
+  if (!m_cards || m_cards->GetMediaKey(0).empty())
+    return; // карточек ещё нет — pending ждёт refresh-completion
+  if (m_pendingFocusSeriesId != 0) {
+    const int64_t id = m_pendingFocusSeriesId;
+    m_pendingFocusSeriesId = 0;
+    // Restore-info мог не отработать: каталог был пуст на момент restore.
+    if (m_infoSeriesId == 0) {
+      RestoreInfoPanel(id);
+      m_pendingFocusSeriesId = 0; // метод взводит pending — потребляем здесь
+    }
+    FocusByMediaKey(id);
+    return;
+  }
+  // Без pending — только фокус виджета: прокрутка колеса без клика
+  // не должна прыгать в начало. Клавиатура поднимет m_focusIndex сама.
+  m_cards->SetFocusIgnoringChildren();
+}
+
+void SeriesPanel::FocusRestoreIfPending() {
+  if (m_level != Level::SeriesList || m_pendingFocusSeriesId == 0)
+    return;
+  if (!m_cards || m_cards->GetMediaKey(0).empty())
+    return;
+  const int64_t id = m_pendingFocusSeriesId;
+  m_pendingFocusSeriesId = 0;
+  FocusByMediaKey(id);
+}
+
+void SeriesPanel::RestoreInfoPanel(int64_t seriesId) {
+  if (seriesId <= 0 || !m_infoPanel)
+    return;
+  // Pending взводим ДО проверки существования: если сериала нет,
+  // FocusByMediaKey сам сделает FocusFirst.
+  m_pendingFocusSeriesId = seriesId;
+  auto *db = GetDb();
+  if (!db)
+    return;
+  const auto series = db->GetSeries(seriesId);
+  if (series.seriesId == 0)
+    return;
+  m_infoSeriesId = seriesId;
+  m_currentSeriesId = seriesId;
+  m_infoSeriesName = wxString::FromUTF8(series.name);
+  m_currentSeriesName = m_infoSeriesName;
+  if (!ShowSeriesInfoFromDb(seriesId)) {
+    m_pendingInfoSeriesId = seriesId;
+    m_infoDebounce.StartOnce(200);
+  }
+}
+
+void SeriesPanel::LoadMoreUntilKey(const std::string &key, int stepsLeft,
+                                   const std::string &plUuid) {
+  if (!m_cards)
+    return;
+  const int64_t anchorId = ParseSeriesMediaKey(key);
+  // Пользователь уже выбрал другой сериал — не трогаем ни выделение,
+  // ни скролл (проверяем ДО любых FocusFirst/FocusByMediaKey).
+  if (m_infoSeriesId != 0 && m_infoSeriesId != anchorId)
+    return;
+  if (stepsLeft <= 0 || m_level != Level::SeriesList) {
+    m_cards->FocusFirst();
+    return;
+  }
+  if (m_cards->FocusByMediaKey(key))
+    return;
+  // Ранний выход — только здесь, когда якорь уже проверен в наборе.
+  // Keyset идёт по возрастанию series_id: прошли якорь — его тут нет.
+  if (anchorId > 0 && m_lastSeriesId > anchorId) {
+    m_cards->FocusFirst();
+    return;
+  }
+  if (m_listMode != SeriesListMode::All || !m_searchQuery.empty() ||
+      m_currentCategoryId == kRecentlyAddedCategoryId) {
+    m_cards->FocusFirst();
+    return;
+  }
+  Playlist *pl = GetCurrentPlaylist();
+  if (!pl || pl->getUniqueId() != plUuid)
+    return; // ПЛ сменился — чужой список не трогаем
+  const size_t before = m_cards->GetChannels().size();
+  if (before == 0) {
+    m_cards->FocusFirst();
+    return;
+  }
+  LoadSeriesPage(false);
+  if (m_cards->GetChannels().size() == before) {
+    m_cards->FocusFirst(); // данных больше нет
+    return;
+  }
+  CallAfter([weak = wxWeakRef<SeriesPanel>(this), key, stepsLeft,
+             gen = m_focusLoadGen, plUuid]() {
+    auto *self = weak.get();
+    if (!self || self->IsBeingDeleted() || gen != self->m_focusLoadGen)
+      return;
+    self->LoadMoreUntilKey(key, stepsLeft - 1, plUuid);
+  });
 }

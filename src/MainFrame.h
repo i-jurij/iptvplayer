@@ -208,12 +208,15 @@ public:
 
    void OpenFiles(const wxArrayString &paths);
 
-   // --- Startup context save/restore ---
-   void SaveStartupContext();
-   void RestoreMoviesContext();
-   void RestoreSeriesContext();
-   int DetermineActiveTabIndex(const std::string &tab, bool playlistFound) const;
-   int FallbackToFirstAvailableTab(int preferredTab) const;
+    // --- Startup context save/restore ---
+    void SaveStartupContext();
+    void RestoreMoviesContext();
+    void RestoreSeriesContext();
+    int DetermineActiveTabIndex(const std::string &tab, bool playlistFound) const;
+    int FallbackToFirstAvailableTab(int preferredTab) const;
+    void ConsumeMoviesFocusRestore();
+    void LoadMoreUntilKey(const std::string &key, int stepsLeft,
+                          const std::string &plUuid);
 
    // ----------------------------------------------------------------
    // Logo cache pause/resume primitives
@@ -624,12 +627,14 @@ public:
   wxCheckBox *m_playlistsAutoUpdateAllCheck = nullptr;
   void onPlaylistsAutoUpdateAll(wxCommandEvent &event);
 
-   // Флаги one-shot восстановления контекста Movies/Series при первом
-   // входе на вкладку в текущей сессии. Независимы: вход на Movies не
-   // «съедает» восстановление Series и наоборот. Сбрасываются при
-   // смене плейлиста (см. loadPlaylistChannels).
-   bool m_moviesRestorePending = false;
-   bool m_seriesRestorePending = false;
+    // Флаги one-shot восстановления контекста Movies/Series при первом
+    // входе на вкладку в текущей сессии. Независимы: вход на Movies не
+    // «съедает» восстановление Series и наоборот. Сбрасываются при
+    // смене плейлиста (см. loadPlaylistChannels).
+    bool m_moviesRestorePending = false;
+    bool m_seriesRestorePending = false;
+    std::string m_moviesFocusRestoreKey;
+    int m_loadMoreGen = 0; // поколение цепочки; ++ в ResetMoviesState
 
    wxStaticLine *statusLine = nullptr;
 };

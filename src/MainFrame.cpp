@@ -566,8 +566,7 @@ void MainFrame::SaveXtreamContext(int pageIndex) {
                     std::to_string(m_currentVodCategoryId));
     cfg->setInt("last_movies_list_mode", static_cast<int>(m_moviesListMode));
     cfg->setInt("last_movies_sort_mode", static_cast<int>(m_moviesSortMode));
-    cfg->setInt("last_playing_vod_id",
-                static_cast<int>(m_currentVodStreamId));
+    cfg->setSetting("last_playing_vod_id", std::to_string(m_currentVodStreamId));
   }
   else if (pageIndex == m_seriesPageIdx && m_seriesPanel) {
     LOG_DEBUG("SaveXtreamContext SERIES: catId=%d mode=%d sort=%d seriesId=%lld season=%d level=%d",
@@ -589,8 +588,8 @@ void MainFrame::SaveXtreamContext(int pageIndex) {
     // Состояние воспроизведения
     cfg->setSetting("last_playing_episode_id",
                     m_seriesPanel->GetCurrentPlayingEpisodeId());
-    cfg->setInt("last_playing_series_id",
-                static_cast<int>(m_seriesPanel->GetCurrentPlayingSeriesId()));
+    cfg->setSetting("last_playing_series_id",
+                    std::to_string(m_seriesPanel->GetCurrentPlayingSeriesId()));
     cfg->setInt("last_playing_season",
                 m_seriesPanel->GetCurrentPlayingSeason());
   }

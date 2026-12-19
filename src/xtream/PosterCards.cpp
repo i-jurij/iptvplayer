@@ -77,6 +77,12 @@ PosterCards::PosterCards(wxWindow *parent) : CardsBase(parent) {
   Bind(wxEVT_LEFT_DCLICK, &PosterCards::OnLeftDClick, this);
   m_favFilled = CreateFilledStarIcon(wxSize(128, 128));
   m_watchFilled = CreateFilledBookmarkIcon(wxSize(128, 128));
+
+  // Пользователь крутит сам — отложенная цель больше не актуальна.
+  Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent &evt) {
+    m_scrollToIndexOnLayout = -1;
+    evt.Skip();
+  });
 }
 
 void PosterCards::SetItems(const std::vector<PosterItem> &items) {
@@ -104,6 +110,7 @@ void PosterCards::SetItems(std::vector<PosterItem> &&items) {
 
   m_loadMoreInFlight = false;
   m_lastFetchHadMore = false;
+  m_scrollToIndexOnLayout = -1; // новый набор — старая цель невалидна
 
   const int winId = this->GetId();
   CallAfterSafeById(winId, [winId](wxWindow *w) {
@@ -300,6 +307,7 @@ void PosterCards::UpdateLayout() {
     if (old >= 0)
       InvalidateCardClientRectByIndex(old);
   }
+  ApplyPendingScrollToIndex();
 }
 
 void PosterCards::RenderTile(size_t index) {
@@ -763,6 +771,63 @@ void PosterCards::FocusFirst() {
   // applies, and CardsBase::OnKeyDown will set m_focusIndex = 0 on first key.
   SelectCard(0);
   SetFocusIgnoringChildren();
+}
+
+bool PosterCards::FocusByMediaKey(const std::string &mediaKey) {
+  const auto it = m_mediaKeyToIndex.find(mediaKey);
+  if (it == m_mediaKeyToIndex.end())
+    return false;
+  if (m_cols <= 0)
+    return false; // layout not ready — SelectCard would be no-op, don't lie
+  const int idx = static_cast<int>(it->second);
+  SelectCard(idx);            // highlight + EnsureRowVisible (may be truncated)
+  SetFocusIgnoringChildren(); // widget focus — like FocusFirst
+  // Scroll may fire before deferred UpdateLayout (old virtual size / m_cols)
+  // or before the first real resize (clientH == 0).
+  // Keep the target and repeat it at the end of each UpdateLayout.
+  m_scrollToIndexOnLayout = idx;
+  m_scrollToTries = 0;
+  ApplyPendingScrollToIndex();
+  return true;
+}
+
+void PosterCards::ApplyPendingScrollToIndex() {
+  if (m_scrollToIndexOnLayout < 0)
+    return;
+  const int idx = m_scrollToIndexOnLayout;
+  if (idx >= static_cast<int>(m_items.size()) || m_focusIndex != idx) {
+    m_scrollToIndexOnLayout = -1; // set changed / user moved focus
+    return;
+  }
+  const int clientH = GetClientSize().GetHeight();
+  if (m_cols <= 0 || m_rowH <= 0 || clientH <= 0)
+    return; // window not laid out yet — wait for OnResize → UpdateLayout
+  const int rowTop = (idx / m_cols) * m_rowH;
+  const int rowBottom = rowTop + m_cardH;
+  if (GetVirtualSize().GetHeight() < rowBottom)
+    return; // scroll range still old — wait for next UpdateLayout
+  int y = GetScrollY();
+  if (rowTop >= y && rowBottom <= y + clientH) {
+    m_scrollToIndexOnLayout = -1; // already visible
+    return;
+  }
+  if (m_cardH >= clientH)
+    y = rowTop; // card taller than window — show its top
+  else if (rowTop < y)
+    y = rowTop;
+  else
+    y = rowBottom - clientH;
+  SetScrollY(std::max(0, y));
+  // SetScrollY rounds down to scroll units — allow one step tolerance.
+  int px = 1, py = 1;
+  GetScrollPixelsPerUnit(&px, &py);
+  if (py <= 0)
+    py = 1;
+  const int y2 = GetScrollY();
+  if (rowTop >= y2 - py && rowBottom <= y2 + clientH + py)
+    m_scrollToIndexOnLayout = -1; // target reached
+  else if (++m_scrollToTries >= 5)
+    m_scrollToIndexOnLayout = -1; // scroll won't "stick" — don't fight UI
 }
 
 void PosterCards::SetTotalCount(size_t total) {

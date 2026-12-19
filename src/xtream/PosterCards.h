@@ -45,6 +45,8 @@ public:
   // Set keyboard focus to the first poster (used when the Movies/Series tab
   // becomes active). No-op when items are empty or widget is not shown.
   void FocusFirst();
+  // Focus poster matching mediaKey; scroll to it. Returns true if found.
+  bool FocusByMediaKey(const std::string &mediaKey);
   // Total item count in DB (for virtual grid size + ghost placeholders).
   // Pass items.size() for flat lists (Recently Added, Favorites, Watchlist,
   // Search); pass DB count for paginated category views.
@@ -164,4 +166,10 @@ private:
   int m_iconSizeDip = kIconSizeDip;
   int m_iconMarginDip = kIconMarginDip;
   int m_iconGapDip = kIconGapDip;
+
+  // Отложенная прокрутка к индексу: применяется в конце UpdateLayout,
+  // пока ряд не станет видимым. -1 — цели нет.
+  int m_scrollToIndexOnLayout = -1;
+  int m_scrollToTries = 0;
+  void ApplyPendingScrollToIndex();
 };
