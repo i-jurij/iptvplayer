@@ -720,12 +720,12 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     m_isLoading = false;
     m_tempState = TempPlayState::Error;
     wxString errMsg = m_currentName.empty()
-                          ? wxString(_U("Не удалось загрузить поток"))
-                          : wxString::Format(_U("Не удалось загрузить «%s»"),
+                          ? wxString(_U("Failed to load stream"))
+                          : wxString::Format(_U("Failed to load «%s»"),
                                              wxString::FromUTF8(m_currentName));
     // В полноэкранном режиме статус-бар скрыт, используем диалог
     if (m_isFullscreen) {
-      wxMessageBox(errMsg, _U("Ошибка"), wxOK | wxICON_ERROR);
+      wxMessageBox(errMsg, _U("Error"), wxOK | wxICON_ERROR);
     } else {
       SetErrorStatus(errMsg);
     }
