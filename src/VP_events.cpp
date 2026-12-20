@@ -798,13 +798,30 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(
                      now - m_lastFileLoadedTime)
                      .count();
+
+    // 1. РУЧНОЙ STOP: обрабатываем независимо от debounce.
+    // Явное действие пользователя приоритетнее шумового фильтра.
+    if (m_stoppedByUser) {
+      m_stoppedByUser = false; // Сброс до tab-switch для защитности
+      m_tempState = TempPlayState::Stopped;
+      m_eofTimer.Stop();
+      doReturnToSourceTab();
+      break;
+    }
+
+    // 2. Debounce для программных Stopped (шум mpv в первые 500мс).
     if (delta < kStoppedDebounceMs)
       break;
+
+    // 3. Stopped без предшествующего Playing — нечего обрабатывать.
     if (!m_wasPlayingBeforeStop)
       break;
+
+    // 4. Стандартная логика (EOF / автопереход).
     m_tempState = TempPlayState::Stopped;
     m_autoPausedByTabSwitch = false;
     m_eofTimer.Stop();
+
     if (m_isTempPlaylistPlaying) {
       if (!m_pendingTempPlay) {
         PlayNextTempItem();
@@ -812,17 +829,8 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
         m_pendingTempPlay = false;
         m_pendingTempIndex = -1;
       }
-    } else if (m_stoppedByUser) {
-      // Ручной Stop — возврат на вкладку-источник
-      doReturnToSourceTab();
     } else if (m_onPlaybackEnded) {
-      // Авто-след. эпизод (сериалы) или ничего
       m_onPlaybackEnded();
-      // Если ни один слушатель не запустил новый контент (например,
-      // фильм/VOD или последний эпизод сериала) — возврат на
-      // вкладку-источник. Любой старт нового воспроизведения переводит
-      // m_tempState в Requesting/Loading/FileLoaded/Starting/Playing;
-      // если состояние осталось Stopped/Error — ничего не запущено.
       const bool newPlaybackStarted =
           m_tempState == TempPlayState::Requesting ||
           m_tempState == TempPlayState::Loading ||
@@ -833,10 +841,8 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
         doReturnToSourceTab();
       }
     } else {
-      // EOF без слушателей — возврат на вкладку-источник
       doReturnToSourceTab();
     }
-    m_stoppedByUser = false;
     break;
   }
   default:
