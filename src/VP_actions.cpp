@@ -154,6 +154,7 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   // упавший элемент temp-playlist, успешное воспроизведение до этого и т.п.
   m_stoppedByUser = false;
   m_wasPlayingBeforeStop = false;
+  m_fileLoadedThisPlay = false;
   m_isTempPlaylistPlaying = false;
   m_pendingTempPlay = false;
   m_pendingTempIndex = -1;
@@ -255,7 +256,7 @@ void VideoPanel::Stop() {
   m_pendingTempIndex = -1;
   m_isTempPlaylistPlaying = false;
   m_tempCurrentIndex = -1;
-
+  m_fileLoadedThisPlay = false;
   // сбрасываем имя при остановке
   m_currentName.clear();
 
@@ -540,6 +541,7 @@ void VideoPanel::Stop() {
     // ---- Сброс флагов перед новым запуском (защита от залипания) ----
     m_stoppedByUser = false;
     m_wasPlayingBeforeStop = false;
+    m_fileLoadedThisPlay = false;
 
     // помечаем, что началась загрузка — чтобы UI и логика были синхронизированы
     m_isLoading = true;
@@ -566,7 +568,6 @@ void VideoPanel::Stop() {
     m_pendingTempIndex = sel;
     m_isTempPlaylistPlaying = false;
     m_tempCurrentIndex = -1;
-    // (дублирующий сброс m_isTempPlaylistPlaying удалён)
     m_playbackSource = this; // VideoPanel как источник для файлов/URL/recent/dropped
     MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
     if (canvas) {

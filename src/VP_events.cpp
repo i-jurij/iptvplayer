@@ -743,6 +743,7 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
   }
   case PlayerState::FileLoaded: {
     m_lastFileLoadedTime = std::chrono::steady_clock::now();
+    m_fileLoadedThisPlay = true;   // файл реально открыт
     m_wasPlayingBeforeStop = false;
     m_tempState = TempPlayState::FileLoaded;
     break;
@@ -752,7 +753,10 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
       m_forceBlackTimer.Stop();
       m_forceBlackTimer.Start(100, wxTIMER_CONTINUOUS);
     }
-    m_wasPlayingBeforeStop = true;
+    // Преждевременный Playing (pause=false до file-loaded) НЕ должен
+    // помечать воспроизведение как состоявшееся.
+    if (m_fileLoadedThisPlay)
+      m_wasPlayingBeforeStop = true;
     m_tempState = TempPlayState::Playing;
     if (m_autoPausedByTabSwitch)
       m_autoPausedByTabSwitch = false;

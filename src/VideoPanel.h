@@ -212,6 +212,10 @@ private:
   uint64_t m_currentRequestId = 0;
 
   bool m_wasPlayingBeforeStop = false;
+  // Был ли file-loaded для текущего запуска. Защищает от преждевременного
+  // Playing (pause=false до загрузки файла), который иначе помечает
+  // воспроизведение как состоявшееся и блокирует возврат при ошибке старта.
+  bool m_fileLoadedThisPlay = false;
   std::chrono::steady_clock::time_point m_lastFileLoadedTime =
       std::chrono::steady_clock::time_point::min();
   const int kStoppedDebounceMs = 500;

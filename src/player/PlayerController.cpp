@@ -123,8 +123,14 @@ void PlayerController::Play() {
 
   m_backend->Play();
 
-  // Optimistic update
-  NotifyState(PlayerState::Playing);
+  // Optimistic update — только если файл реально загружен (не idle).
+  // При старте нового потока/файла Playing придёт от backend по
+  // FILE_LOADED / PLAYBACK_RESTART. Зеркалит idle-guard в MpvBackend
+  // (обработчик свойства "pause").
+  bool idle = false;
+  if (!m_backend->GetPropertyBool("idle-active", idle) || !idle) {
+    NotifyState(PlayerState::Playing);
+  }
 
   // Запускаем reconciliation
   StartReconcileTimer();
@@ -338,6 +344,13 @@ void PlayerController::OnReconcileTimer([[maybe_unused]] wxTimerEvent &evt) {
   m_reconcilePending.store(false);
 
   if (!m_backend)
+    return;
+
+  // В idle файла нет: pause=false не означает Playing (например, после
+  // ошибки загрузки). Без этой проверки таймер шлёт ложный Playing
+  // после Error.
+  bool idle = false;
+  if (m_backend->GetPropertyBool("idle-active", idle) && idle)
     return;
 
   bool paused = false;
