@@ -719,7 +719,11 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     // ---- Обработка ошибки загрузки ----
     m_isLoading = false;
     m_tempState = TempPlayState::Error;
-    SetErrorStatus(_U("Failed to load stream"));
+    wxString errMsg = m_currentName.empty()
+                          ? wxString(_U("Не удалось загрузить поток"))
+                          : wxString::Format(_U("Не удалось загрузить «%s»"),
+                                             wxString::FromUTF8(m_currentName));
+    SetErrorStatus(errMsg);
     MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
     if (canvas) {
       canvas->ShowSpinner(false);
