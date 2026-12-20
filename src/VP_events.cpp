@@ -723,7 +723,12 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
                           ? wxString(_U("Не удалось загрузить поток"))
                           : wxString::Format(_U("Не удалось загрузить «%s»"),
                                              wxString::FromUTF8(m_currentName));
-    SetErrorStatus(errMsg);
+    // В полноэкранном режиме статус-бар скрыт, используем диалог
+    if (m_isFullscreen) {
+      wxMessageBox(errMsg, _U("Ошибка"), wxOK | wxICON_ERROR);
+    } else {
+      SetErrorStatus(errMsg);
+    }
     MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
     if (canvas) {
       canvas->ShowSpinner(false);
