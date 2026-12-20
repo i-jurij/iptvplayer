@@ -789,10 +789,30 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     } else if (m_onPlaybackEnded) {
       // Авто-след. эпизод (сериалы) или ничего
       m_onPlaybackEnded();
+
+      // Если ни один слушатель не запустил новый контент (например, фильм/VOD
+      // или последний эпизод сериала) — возврат на вкладку-источник.
+      // Любой старт нового воспроизведения переводит m_tempState в
+      // Requesting/Loading/FileLoaded/Playing; если состояние осталось
+      // Stopped/Error — ничего не запущено.
+      const bool newPlaybackStarted = m_tempState == TempPlayState::Requesting ||
+                                      m_tempState == TempPlayState::Loading ||
+                                      m_tempState == TempPlayState::FileLoaded ||
+                                      m_tempState == TempPlayState::Starting ||
+                                      m_tempState == TempPlayState::Playing;
+      if (!newPlaybackStarted && m_playbackSource) {
+        MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
+        if (mf && mf->getNotebook() && m_onRequestTabSwitch) {
+          int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
+          if (srcIdx != mf->getNotebook()->GetSelection()) {
+            m_onRequestTabSwitch(srcIdx);
+          }
+        }
+      }
     } else if (m_playbackSource) {
       // EOF без слушателей — возврат на вкладку-источник
       MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
-      if (mf && mf->getNotebook()) {
+      if (mf && mf->getNotebook() && m_onRequestTabSwitch) {
         int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
         if (srcIdx != mf->getNotebook()->GetSelection()) {
           m_onRequestTabSwitch(srcIdx);
