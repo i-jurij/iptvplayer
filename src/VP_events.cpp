@@ -691,6 +691,21 @@ void VideoPanel::OnProgressInfo(const ProgressInfo &info) {
 void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
   PlayerState st = (PlayerState)evt.GetInt();
 
+  // Хелпер: возврат на вкладку-источник.
+  // Null-safe + проверка wxNOT_FOUND; никакие флаги не сбрасывает.
+  auto doReturnToSourceTab = [this]() {
+    if (!m_playbackSource)
+      return;
+    MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
+    if (!mf || !mf->getNotebook() || !m_onRequestTabSwitch)
+      return;
+    int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
+    if (srcIdx != wxNOT_FOUND &&
+        srcIdx != mf->getNotebook()->GetSelection()) {
+      m_onRequestTabSwitch(srcIdx);
+    }
+  };
+
   if ((st == PlayerState::Paused || st == PlayerState::Stopped ||
        st == PlayerState::Error) &&
       !m_currentMediaKey.empty() && m_mediaPosCallback) {
@@ -712,6 +727,17 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     if (m_forceBlackActive) {
       m_forceBlackTimer.Stop();
       m_forceBlackActive = false;
+    }
+
+    // Ошибка при загрузке — возврат на вкладку-источник, если:
+    //  - не запускается следующий элемент temp-playlist;
+    //  - воспроизведение не успело начаться (ошибка именно при старте);
+    //  - пользователь не останавливал воспроизведение вручную
+    //    (консистентно с ранним break в ветке Stopped).
+    const bool newPlaybackStarted = m_pendingTempPlay || m_isTempPlaylistPlaying;
+    const bool liveStreamFailedAtStartup = !m_wasPlayingBeforeStop;
+    if (!newPlaybackStarted && liveStreamFailedAtStartup && !m_stoppedByUser) {
+      doReturnToSourceTab();
     }
     break;
   }
@@ -742,7 +768,6 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
       }
     }
     m_eofTimer.Start(200);
-
     // ---- Сброс счётчиков EOF при возобновлении ----
     m_eofFreezeCount = 0;
     m_eofLastPos = -1.0;
@@ -750,7 +775,6 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
   }
   case PlayerState::Paused: {
     m_tempState = TempPlayState::Paused;
-
     // ---- Сброс счётчиков при паузе ----
     m_eofFreezeCount = 0;
     m_eofLastPos = -1.0;
@@ -777,47 +801,27 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
       }
     } else if (m_stoppedByUser) {
       // Ручной Stop — возврат на вкладку-источник
-      if (m_playbackSource) {
-        MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
-        if (mf && mf->getNotebook()) {
-          int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
-          if (srcIdx != mf->getNotebook()->GetSelection()) {
-            m_onRequestTabSwitch(srcIdx);
-          }
-        }
-      }
+      doReturnToSourceTab();
     } else if (m_onPlaybackEnded) {
       // Авто-след. эпизод (сериалы) или ничего
       m_onPlaybackEnded();
-
-      // Если ни один слушатель не запустил новый контент (например, фильм/VOD
-      // или последний эпизод сериала) — возврат на вкладку-источник.
-      // Любой старт нового воспроизведения переводит m_tempState в
-      // Requesting/Loading/FileLoaded/Playing; если состояние осталось
-      // Stopped/Error — ничего не запущено.
-      const bool newPlaybackStarted = m_tempState == TempPlayState::Requesting ||
-                                      m_tempState == TempPlayState::Loading ||
-                                      m_tempState == TempPlayState::FileLoaded ||
-                                      m_tempState == TempPlayState::Starting ||
-                                      m_tempState == TempPlayState::Playing;
-      if (!newPlaybackStarted && m_playbackSource) {
-        MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
-        if (mf && mf->getNotebook() && m_onRequestTabSwitch) {
-          int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
-          if (srcIdx != mf->getNotebook()->GetSelection()) {
-            m_onRequestTabSwitch(srcIdx);
-          }
-        }
+      // Если ни один слушатель не запустил новый контент (например,
+      // фильм/VOD или последний эпизод сериала) — возврат на
+      // вкладку-источник. Любой старт нового воспроизведения переводит
+      // m_tempState в Requesting/Loading/FileLoaded/Starting/Playing;
+      // если состояние осталось Stopped/Error — ничего не запущено.
+      const bool newPlaybackStarted =
+          m_tempState == TempPlayState::Requesting ||
+          m_tempState == TempPlayState::Loading ||
+          m_tempState == TempPlayState::FileLoaded ||
+          m_tempState == TempPlayState::Starting ||
+          m_tempState == TempPlayState::Playing;
+      if (!newPlaybackStarted) {
+        doReturnToSourceTab();
       }
-    } else if (m_playbackSource) {
+    } else {
       // EOF без слушателей — возврат на вкладку-источник
-      MainFrame *mf = dynamic_cast<MainFrame *>(wxGetTopLevelParent(this));
-      if (mf && mf->getNotebook() && m_onRequestTabSwitch) {
-        int srcIdx = mf->getNotebook()->FindPage(m_playbackSource);
-        if (srcIdx != mf->getNotebook()->GetSelection()) {
-          m_onRequestTabSwitch(srcIdx);
-        }
-      }
+      doReturnToSourceTab();
     }
     m_stoppedByUser = false;
     break;
@@ -854,14 +858,12 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
           [cb = m_onPlayerState, stateText]() { cb(stateText); });
     }
   }
-
   if (m_isRecording &&
       (st == PlayerState::Stopped || st == PlayerState::Error)) {
     if (m_playerController) {
       m_playerController->StopRecording();
     }
   }
-
   // ---- Обновляем UI кнопок ----
   UpdateUiButtons();
 }

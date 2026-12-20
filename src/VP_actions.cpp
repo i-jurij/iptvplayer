@@ -144,10 +144,20 @@ void VideoPanel::OpenUrl() {
 }
 
 void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
-                             double startPosition,
-                             const std::string &mediaKey) {
+                              double startPosition,
+                              const std::string &mediaKey) {
   EnsurePlayerBackend();
   ClearTempPlaylist();
+
+  // ---- Полный сброс флагов состояния перед новым запуском ----
+  // Защита от "залипания" после предыдущей сессии: Stop во время загрузки,
+  // упавший элемент temp-playlist, успешное воспроизведение до этого и т.п.
+  m_stoppedByUser = false;
+  m_wasPlayingBeforeStop = false;
+  m_isTempPlaylistPlaying = false;
+  m_pendingTempPlay = false;
+  m_pendingTempIndex = -1;
+  m_tempCurrentIndex = -1;
 
   if (!mediaKey.empty()) {
     SetCurrentMediaKey(mediaKey);
@@ -158,23 +168,18 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   } else {
     SetCurrentMediaKey("");
   }
-
   std::string url = ch.getUrl();
   m_currentName = NormalizeFileNameForDisk(ch.getName(), 128, Display);
   m_isLoading = true;
   m_loadAttempts = 0;
   m_tempState = TempPlayState::Loading;
-
   m_eofFreezeCount = 0;
   m_eofLastPos = -1.0;
-
   wxFrame *frame = dynamic_cast<wxFrame *>(wxGetTopLevelParent(this));
   if (frame && frame->GetStatusBar()) {
     frame->SetStatusText(wxString::FromUTF8(m_currentName), 1);
   }
-
   UpdateUiButtons();
-
   MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
   if (canvas) {
     canvas->SetForceBlack(true);
@@ -183,12 +188,10 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
     m_forceBlackActive = true;
     m_forceBlackTimer.Start(100, wxTIMER_CONTINUOUS);
   }
-
   wxTheApp->CallAfter([this, url, userAgent, startPosition]() {
     if (!userAgent.empty()) {
       m_playerController->SetPropertyString("user-agent", userAgent);
     }
-
     bool ok = true;
     try {
       m_playerController->PlayUrl(url, startPosition);
@@ -529,48 +532,42 @@ void VideoPanel::Stop() {
 
   void
   VideoPanel::StartTempPlayAsync(const wxString &path, int sel, bool isUrl,
-                                 const char *source,
-                                 bool /*clearPlayNextInProgressOnFinish*/) {
+                                  const char *source,
+                                  bool /*clearPlayNextInProgressOnFinish*/) {
     EnsurePlayerBackend();
     SetCurrentMediaKey("");
 
+    // ---- Сброс флагов перед новым запуском (защита от залипания) ----
+    m_stoppedByUser = false;
+    m_wasPlayingBeforeStop = false;
+
     // помечаем, что началась загрузка — чтобы UI и логика были синхронизированы
     m_isLoading = true;
-
     m_loadAttempts = 0;
     m_tempState = TempPlayState::Loading;
-
     // ---- Сброс счётчиков EOF при старте загрузки ----
     m_eofFreezeCount = 0;
     m_eofLastPos = -1.0;
-
     // === Формируем запрос временного воспроизведения ===
     TempPlayRequest req;
     req.id = ++m_currentRequestId;
     req.index = sel;
     req.path = path;
     req.isUrl = isUrl;
-
     m_currentTempRequest = req;
-
     if (!isUrl) {
       wxFileName fn(path);
       m_currentName = NormalizeFileNameForDisk(
           std::string(fn.GetFullName().ToUTF8()), 128, Display);
     }
-
-    // === Обновляем состояние state‑машины ===
+    // === Обновляем состояние state-машины ===
     m_tempState = TempPlayState::Requesting;
     m_pendingTempPlay = true;
     m_pendingTempIndex = sel;
-
     m_isTempPlaylistPlaying = false;
     m_tempCurrentIndex = -1;
-
-    // === Сбрасываем старые поля ===
-    m_isTempPlaylistPlaying = false;
-    m_playbackSource = this;  // VideoPanel как источник для файлов/URL/recent/dropped
-
+    // (дублирующий сброс m_isTempPlaylistPlaying удалён)
+    m_playbackSource = this; // VideoPanel как источник для файлов/URL/recent/dropped
     MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
     if (canvas) {
       canvas->SetForceBlack(true);
@@ -579,14 +576,12 @@ void VideoPanel::Stop() {
       m_forceBlackActive = true;
       m_forceBlackTimer.Start(100, wxTIMER_CONTINUOUS);
     }
-
     // === Запуск воспроизведения ===
     bool ok = false;
     if (isUrl)
       ok = m_playerController->PlayUrl(std::string(path.ToUTF8()));
     else
       ok = m_playerController->PlayFile(std::string(path.ToUTF8()));
-
     if (!ok) {
       if (canvas) {
         canvas->SetForceBlack(false);
@@ -594,22 +589,18 @@ void VideoPanel::Stop() {
         m_forceBlackActive = false;
         m_forceBlackTimer.Stop();
       }
-
       LOG_ERROR("StartTempPlayAsync: Play failed (source=%s path=%s)", source,
                 std::string(path.ToUTF8()).c_str());
-
       m_pendingTempPlay = false;
       m_pendingTempIndex = -1;
       m_tempState = TempPlayState::Error;
       UpdateUiButtons();
       return;
     }
-
     // === Обновляем выделение в списке ===
     if (sel >= 0 && m_tempPlaylistList) {
       m_tempPlaylistList->SetItemState(sel, wxLIST_STATE_SELECTED,
-                                       wxLIST_STATE_SELECTED);
-
+                                        wxLIST_STATE_SELECTED);
       this->CallAfter([this, sel]() {
         if (m_tempPlaylistList) {
           m_tempPlaylistList->SetFocus();
@@ -617,7 +608,6 @@ void VideoPanel::Stop() {
         }
       });
     }
-
     // === UI: Loading ===
     UpdateUiButtons();
   }
