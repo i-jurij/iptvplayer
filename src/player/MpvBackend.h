@@ -37,7 +37,7 @@ public:
   void Detach() override;
   bool IsAttached() const override { return m_window != nullptr; }
 
-  bool PlayFile(const std::string &path) override;
+  bool PlayFile(const std::string &path, double startPosition) override;
   bool PlayUrl(const std::string &url, double startPosition = 0.0) override;
   void Play() override;
   void Pause() override;

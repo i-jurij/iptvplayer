@@ -36,7 +36,7 @@ public:
   bool AttachToWindow(wxWindow *window);
   void Detach();
 
-  bool PlayFile(const std::string &path);
+  bool PlayFile(const std::string &path, double startPosition = 0.0);
   bool PlayUrl(const std::string &url, double startPosition = 0.0);
 
   void Play();

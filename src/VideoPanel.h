@@ -118,6 +118,11 @@ public:
   // API для уведомления о видимости вкладки
   void SetTabActive(bool active);
 
+  // Сохранить позицию текущего локального файла и очистить маркер.
+  // clearIfNearEnd: у конца файла запись удаляется, а не сохраняется.
+  // Вызывается из Stop/переключения/EOF/деструктора и MainFrame::OnCloseWindow.
+  void FlushResumePosition(bool clearIfNearEnd = true);
+
   void StartTempPlayAsync(const wxString &path, int sel = -1,
                           bool isUrl = false, const char *source = "manual",
                           bool clearPlayNextInProgressOnFinish = false);
@@ -219,6 +224,24 @@ private:
   std::chrono::steady_clock::time_point m_lastFileLoadedTime =
       std::chrono::steady_clock::time_point::min();
   const int kStoppedDebounceMs = 500;
+
+  // ---- Resume position (только локальные файлы) ----
+  static constexpr double kResumeMinPosSec = 5.0;    // короче — не сохраняем
+  static constexpr double kResumeEndMarginSec = 5.0; // у конца — очищаем
+  static constexpr long kResumeSaveIntervalMs = 15000;
+
+  // Нормализованный путь текущего локального воспроизведения. Для URL и
+  // IPTV-каналов пуст — их позиции не сохраняются и не восстанавливаются.
+  wxString m_currentPlaybackPath;
+  // Восстановленная позиция текущего запуска: одноразовая сверка с реальной
+  // длительностью (файл мог быть укорочен или заменён).
+  double m_resumeAppliedPos = 0.0;
+  // Троттлинг периодического сохранения (UTC мс).
+  wxLongLong m_lastResumeSaveMs = 0;
+
+  void SaveResumePosition(const wxString &path, double pos);
+  double GetResumePosition(const wxString &path);
+  void ClearResumePosition(const wxString &path);
 
   bool m_statusLockedUntilPlaying = false;
 

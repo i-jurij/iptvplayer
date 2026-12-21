@@ -713,6 +713,10 @@ void VideoPanel::SetErrorStatus(const wxString &errorMsg) {
 
 VideoPanel::~VideoPanel() {
   try {
+    // Страховка: основной путь — MainFrame::OnCloseWindow (шаг 19),
+    // детерминированный и не зависящий от доступности wxTheApp в деструкторе VideoPanel.
+    FlushResumePosition(true);
+
     if (m_isRecording && m_playerController) {
       m_playerController->StopRecording();
     }

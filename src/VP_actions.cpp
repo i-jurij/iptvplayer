@@ -10,10 +10,87 @@
 #include <wx/event.h>
 #include <wx/fileconf.h>
 #include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/notebook.h>
 #include <wx/textdlg.h>
 
 #include <cassert>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+constexpr size_t kResumeMax = 10;
+
+using ResumeList = std::vector<std::pair<wxString, double>>;
+
+// Единый ключ записи — нормализованный абсолютный путь (стиль IsSafeSubpath).
+// Без нормализации один и тот же файл из Open File (C:\V\a.mkv) и из Open
+// Folder (C:\V/a.mkv) давал бы разные ключи, и resume не находился бы.
+wxString ResumeKey(const wxString &path) {
+  wxFileName fn(path);
+  fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_TILDE | wxPATH_NORM_CASE |
+               wxPATH_NORM_ABSOLUTE);
+  wxString key = fn.GetFullPath();
+#if defined(_WIN32) || defined(__APPLE__)
+  key.MakeLower();
+#endif
+  return key;
+}
+
+// Схема в пути => удалённый ресурс. Параметр isUrl ненадёжен: temp-плейлист
+// из m3u всегда передаёт isUrl=false, даже для http-строк.
+bool IsRemotePath(const wxString &p) { return p.Find("://") != wxNOT_FOUND; }
+
+ResumeList ReadResumeList(ConfigManager *cfg) {
+  ResumeList list;
+  int count = 0;
+  try {
+    count = std::stoi(cfg->getSetting("resume_count", "0"));
+  } catch (...) {
+  }
+  if (count < 0)
+    count = 0;
+  if (count > static_cast<int>(kResumeMax))
+    count = static_cast<int>(kResumeMax);
+
+  for (int i = 0; i < count; ++i) {
+    wxString p = wxString::FromUTF8(
+        cfg->getSetting("resume_path_" + std::to_string(i), ""));
+    if (p.IsEmpty())
+      continue;
+    double pos = 0.0;
+    try {
+      // Храним целые миллисекунды: to_string/stod зависят от LC_NUMERIC.
+      pos = std::stoll(cfg->getSetting("resume_pos_" + std::to_string(i), "0")) /
+            1000.0;
+    } catch (...) {
+    }
+    list.push_back({p, pos});
+  }
+  return list;
+}
+
+void WriteResumeList(ConfigManager *cfg, const ResumeList &list) {
+  cfg->setSetting("resume_count", std::to_string(list.size()));
+  for (size_t i = 0; i < list.size(); ++i) {
+    cfg->setSetting("resume_path_" + std::to_string(i),
+                    std::string(list[i].first.ToUTF8().data()));
+    cfg->setSetting(
+        "resume_pos_" + std::to_string(i),
+        std::to_string((long long)std::llround(list[i].second * 1000.0)));
+  }
+  // Зачистка stale-ключей за пределами списка.
+  for (size_t i = list.size(); i < kResumeMax; ++i) {
+    cfg->removeSetting("resume_path_" + std::to_string(i));
+    cfg->removeSetting("resume_pos_" + std::to_string(i));
+  }
+  cfg->saveSettings();
+}
+} // namespace
 
 void VideoPanel::OpenFile() {
   // i18n: описания переводятся, маски и '|' — константы кода.
@@ -149,6 +226,17 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   EnsurePlayerBackend();
   ClearTempPlaylist();
 
+  // Сохраняем позицию предыдущего локального файла (если был) и очищаем
+  // маркер, чтобы Stop()/Pause() не записали позицию канала в чужой файл.
+  FlushResumePosition(true);
+  m_resumeAppliedPos = 0.0;
+  m_lastResumeSaveMs = 0;
+
+  // Прогресс предыдущего воспроизведения больше не относится к новому
+  // запуску — иначе Stop() в окне загрузки запишет чужую позицию под новым
+  // mediaKey (pre-existing VOD→VOD / live→VOD баг).
+  m_lastProgress = ProgressInfo{};
+
   // ---- Полный сброс флагов состояния перед новым запуском ----
   // Защита от "залипания" после предыдущей сессии: Stop во время загрузки,
   // упавший элемент temp-playlist, успешное воспроизведение до этого и т.п.
@@ -234,6 +322,11 @@ void VideoPanel::Pause() {
   if (!m_playerController)
     return;
 
+  // Сохраняем позицию при паузе. Маркер НЕ сбрасываем — воспроизведение
+  // продолжается. Сюда же попадает авто-пауза при уходе с вкладки/сворачивании.
+  if (!m_currentPlaybackPath.IsEmpty())
+    SaveResumePosition(m_currentPlaybackPath, m_lastProgress.timePos);
+
   // Запрос к backend; UI обновится через OnPlayerState(Paused)
   m_playerController->Pause();
 }
@@ -241,7 +334,14 @@ void VideoPanel::Pause() {
 void VideoPanel::Stop() {
   m_stoppedByUser = true;
 
-  if (!m_currentMediaKey.empty() && m_mediaPosCallback) {
+  // Позиция локального файла: у конца — очищаем, иначе сохраняем.
+  FlushResumePosition(true);
+
+  // Guard flush: только timePos > 0. После сброса m_lastProgress при смене
+  // носителя здесь нули — такой flush не должен ничего писать. Live-каналы
+  // имеют пустой mediaKey и сюда не попадают.
+  if (!m_currentMediaKey.empty() && m_mediaPosCallback &&
+      m_lastProgress.timePos > 0.0) {
     m_mediaPosCallback(m_currentMediaKey, m_lastProgress.timePos,
                        m_lastProgress.duration, true);
   }
@@ -420,7 +520,7 @@ void VideoPanel::Stop() {
     wxString ext = path.AfterLast('.').Lower();
 
     static const wxArrayString videoExt = {"mp4", "mkv",  "avi", "mov",
-                                           "ts",  "mpeg", "mpg", "webm"};
+                                           "ts",  "mpeg", "mpg", "webm", "flv", "m2ts", "mts"};
 
     return videoExt.Index(ext) != wxNOT_FOUND;
   }
@@ -538,6 +638,24 @@ void VideoPanel::Stop() {
     EnsurePlayerBackend();
     SetCurrentMediaKey("");
 
+    // Сохраняем позицию предыдущего локального файла — безусловно, в том
+    // числе когда путь совпадает с новым: иначе повторный выбор играющего
+    // файла откатил бы его к устаревшей записи в конфиге.
+    FlushResumePosition(true);
+
+    // Для удалённых ресурсов позицию не сохраняем и не восстанавливаем.
+    // isUrl ненадёжен: temp-плейлист из m3u всегда передаёт false.
+    const bool remote = isUrl || IsRemotePath(path);
+    if (remote)
+      m_currentPlaybackPath.clear();
+    else
+      m_currentPlaybackPath = ResumeKey(path);
+
+    // Прогресс предыдущего воспроизведения больше не относится к новому
+    // запуску: иначе Stop/Pause во время загрузки запишут чужую позицию.
+    m_lastProgress = ProgressInfo{};
+    m_lastResumeSaveMs = 0;
+
     // ---- Сброс флагов перед новым запуском (защита от залипания) ----
     m_stoppedByUser = false;
     m_wasPlayingBeforeStop = false;
@@ -578,11 +696,20 @@ void VideoPanel::Stop() {
       m_forceBlackTimer.Start(100, wxTIMER_CONTINUOUS);
     }
     // === Запуск воспроизведения ===
+    // Восстанавливаем позицию только для локальных файлов.
+    double resumePos = 0.0;
+    if (!remote)
+      resumePos = GetResumePosition(path);
+    m_resumeAppliedPos = resumePos;
+    if (resumePos > 0.0) {
+      LOG_DEBUG("StartTempPlayAsync: resume %s from %.2f sec",
+                std::string(path.ToUTF8()).c_str(), resumePos);
+    }
     bool ok = false;
     if (isUrl)
       ok = m_playerController->PlayUrl(std::string(path.ToUTF8()));
     else
-      ok = m_playerController->PlayFile(std::string(path.ToUTF8()));
+      ok = m_playerController->PlayFile(std::string(path.ToUTF8()), resumePos);
     if (!ok) {
       if (canvas) {
         canvas->SetForceBlack(false);
@@ -723,3 +850,80 @@ void VideoPanel::Stop() {
       }
     }
   }
+
+// ============================================================================
+// Resume position (LRU, максимум 10 записей в конфиге)
+// ============================================================================
+void VideoPanel::SaveResumePosition(const wxString &path, double pos) {
+  // isfinite отсекает NaN/±inf; pos < 5 отсекает и отрицательные.
+  if (path.IsEmpty() || !std::isfinite(pos) || pos < kResumeMinPosSec)
+    return;
+
+  ConfigManager *cfg = GetConfig();
+  if (!cfg)
+    return;
+
+  const wxString key = ResumeKey(path);
+  ResumeList list = ReadResumeList(cfg);
+
+  auto it = std::find_if(list.begin(), list.end(),
+                          [&](const auto &item) { return item.first == key; });
+  if (it != list.end())
+    list.erase(it); // уже есть — поднимаем в начало
+  if (list.size() >= kResumeMax)
+    list.pop_back(); // лимит: выталкиваем самый старый
+  list.insert(list.begin(), {key, pos});
+
+  WriteResumeList(cfg, list);
+}
+
+double VideoPanel::GetResumePosition(const wxString &path) {
+  if (path.IsEmpty())
+    return 0.0;
+
+  ConfigManager *cfg = GetConfig();
+  if (!cfg)
+    return 0.0;
+
+  const wxString key = ResumeKey(path);
+  for (const auto &item : ReadResumeList(cfg)) {
+    if (item.first != key)
+      continue;
+    return (std::isfinite(item.second) && item.second > 0.0) ? item.second : 0.0;
+  }
+  return 0.0;
+}
+
+void VideoPanel::ClearResumePosition(const wxString &path) {
+  if (path.IsEmpty())
+    return;
+
+  ConfigManager *cfg = GetConfig();
+  if (!cfg)
+    return;
+
+  const wxString key = ResumeKey(path);
+  ResumeList list = ReadResumeList(cfg);
+  const size_t before = list.size();
+  list.erase(std::remove_if(list.begin(), list.end(),
+                            [&](const auto &item) { return item.first == key; }),
+             list.end());
+  if (list.size() == before)
+    return; // записи не было — не пишем конфиг и не трогаем диск
+
+  WriteResumeList(cfg, list);
+}
+
+void VideoPanel::FlushResumePosition(bool clearIfNearEnd) {
+  if (m_currentPlaybackPath.IsEmpty())
+    return;
+
+  const double pos = m_lastProgress.timePos;
+  const double dur = m_lastProgress.duration;
+  if (clearIfNearEnd && dur > 0.0 && pos >= dur - kResumeEndMarginSec)
+    ClearResumePosition(m_currentPlaybackPath);
+  else
+    SaveResumePosition(m_currentPlaybackPath, pos);
+
+  m_currentPlaybackPath.clear();
+}

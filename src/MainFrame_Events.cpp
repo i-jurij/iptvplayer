@@ -36,6 +36,10 @@ void MainFrame::OnCloseWindow(wxCloseEvent &evt) {
   m_closing = true;
 
   FlushPlaybackPosition(true);
+  // Позиция локального файла — до teardown GUI/конфига, без опоры на
+  // доступность wxTheApp в деструкторе VideoPanel.
+  if (m_videoPanel)
+    m_videoPanel->FlushResumePosition(true);
 
   if (IsShown()) {
     Hide();

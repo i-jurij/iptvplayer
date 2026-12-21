@@ -62,7 +62,7 @@ void PlayerController::Detach() {
     m_backend->Detach();
 }
 
-bool PlayerController::PlayFile(const std::string &path) {
+bool PlayerController::PlayFile(const std::string &path, double startPosition) {
   if (!m_backend)
     return false;
 
@@ -75,7 +75,7 @@ bool PlayerController::PlayFile(const std::string &path) {
     }
   }
 
-  bool ok = m_backend->PlayFile(path);
+  bool ok = m_backend->PlayFile(path, startPosition);
 
   if (!ok) {
     LOG_ERROR("PlayerController: backend player failed play");

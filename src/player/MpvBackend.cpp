@@ -161,13 +161,26 @@ void MpvBackend::Shutdown() {
   m_mpv = nullptr;
 }
 
-bool MpvBackend::PlayFile(const std::string &path) {
+bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   if (!m_mpv)
     return false;
 
+  // Опция "start" глобальна для инстанса mpv и применяется к следующему
+  // loadfile. Всегда задаём явно, иначе позиция от предыдущего PlayUrl
+  // «протечёт» в этот файл. "none" — валидный сброс к дефолту (REL_TIME_NONE);
+  // "0" не означает «начало файла» при rebase-start-time=no.
+  // НЕ добавлять "start" в reset-on-next-file: сброс применится при переходе
+  // к следующему файлу и обнулит значение, выставленное до loadfile.
+  if (startPosition > 0.0) {
+    const std::string startStr = std::to_string(startPosition);
+    mpv_set_option_string(m_mpv, "start", startStr.c_str());
+  } else {
+    mpv_set_option_string(m_mpv, "start", "none");
+  }
+
   const char *cmd[] = {"loadfile", path.c_str(), nullptr};
   int r = mpv_command(m_mpv, cmd);
-  //LOG_DEBUG("mpv loadfile '%s' -> %d", path.c_str(), r);
+  //LOG_DEBUG("mpv loadfile '%s' start=%.2f -> %d", path.c_str(), startPosition, r);
   return r >= 0;
 }
 

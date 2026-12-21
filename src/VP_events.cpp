@@ -441,14 +441,10 @@ void VideoPanel::OnEofTimer(wxTimerEvent &) {
     return;
   if (m_tempPlaylist.size() < 2)
     return;
-  if (m_playerController->GetState() == PlayerState::Stopped)
-    return;
-
-  // ---- Если на паузе – сбросить счётчики и выйти ----
-  if (m_playerController->GetState() == PlayerState::Paused) {
-#ifdef DEBUG
-    LOG_DEBUG("OnEofTimer: Paused state detected — resetting EOF counters");
-#endif
+  // Fallback-EOF валиден только в Playing: на FileLoaded/Error позиция
+  // легально «замерзает» (буферизация, ошибка загрузки) — иначе ложно
+  // примем это за конец файла и сотрём сохранённую позицию.
+  if (m_playerController->GetState() != PlayerState::Playing) {
     m_eofFreezeCount = 0;
     m_eofLastPos = -1.0;
     return;
@@ -459,6 +455,9 @@ void VideoPanel::OnEofTimer(wxTimerEvent &) {
       m_eofFreezeCount++;
       if (m_eofFreezeCount >= 15) {
         m_eofFreezeCount = 0;
+        // Fallback-EOF: та же развилка, что ветка 4 Stopped. Маркер очищаем
+        // здесь, чтобы StartTempPlayAsync не сохранил позицию повторно.
+        FlushResumePosition(true);
         m_tempState = TempPlayState::Stopped;
         PlayNextTempItem();
       }
@@ -633,7 +632,44 @@ void VideoPanel::OnHideCursorTimer(wxTimerEvent &) {
 void VideoPanel::OnProgressInfo(const ProgressInfo &info) {
   m_lastProgress = info;
 
-  if (!m_currentMediaKey.empty() && m_mediaPosCallback) {
+  // Одноразовая сверка восстановленной позиции с реальной длительностью.
+  // Если файл укоротили/заменили, мгновенный EOF не дойдёт до ветки 4
+  // Stopped (debounce 500 мс / !m_wasPlayingBeforeStop), запись осталась бы
+  // навсегда и файл стал бы «неоткрываемым».
+  if (m_resumeAppliedPos > 0.0 && info.duration > 0.0) {
+    const double applied = m_resumeAppliedPos;
+    m_resumeAppliedPos = 0.0;
+    if (applied >= info.duration - kResumeEndMarginSec) {
+      if (!m_currentPlaybackPath.IsEmpty())
+        ClearResumePosition(m_currentPlaybackPath);
+      if (m_playerController)
+        m_playerController->SeekAbsolute(0);
+      // SeekAbsolute асинхронный: info.timePos в этом же тике ещё старая.
+      // Штампуем время, чтобы периодический save ниже не пересоздал запись
+      // со stale-позицией (m_lastResumeSaveMs == 0 после смены носителя).
+      m_lastResumeSaveMs = wxGetUTCTimeMillis();
+    }
+  }
+
+  // Периодическое сохранение позиции локального файла — раз в 15 с, как
+  // kWriteIntervalMs для VOD. Даёт устойчивость к kill/крашу и не даёт
+  // записи устаревать между стопами/паузами.
+  // «Почти конец» не пишем: такую точку очистит EOF-ветка / flush при Stop.
+  if (!m_currentPlaybackPath.IsEmpty() && info.timePos > 0.0 &&
+      !(info.duration > 0.0 &&
+        info.timePos >= info.duration - kResumeEndMarginSec)) {
+    const wxLongLong now = wxGetUTCTimeMillis();
+    if (m_lastResumeSaveMs == 0 ||
+        (now - m_lastResumeSaveMs).GetValue() >= kResumeSaveIntervalMs) {
+      m_lastResumeSaveMs = now;
+      SaveResumePosition(m_currentPlaybackPath, info.timePos);
+    }
+  }
+
+  // Guard периодической записи в БД: только timePos > 0. Используется info,
+  // а не m_lastProgress, поэтому сброс при смене носителя этот путь не
+  // закрывает. Live-каналы имеют пустой mediaKey и сюда не попадают.
+  if (!m_currentMediaKey.empty() && m_mediaPosCallback && info.timePos > 0.0) {
     m_mediaPosCallback(m_currentMediaKey, info.timePos, info.duration, false);
   }
 
@@ -706,9 +742,14 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     }
   };
 
+  // Flush позиции: stop/error/pause. Guard timePos > 0 фильтрует нулевой
+  // прогресс после смены носителя и ранние тики окна загрузки.
+  // (Затирания VOD нулём и без guard'а не было: MainFrame::FlushPlaybackPosition
+  // отсекает position < kMinPositionSec = 10. Guard — дешёвый фильтр.)
   if ((st == PlayerState::Paused || st == PlayerState::Stopped ||
-       st == PlayerState::Error) &&
-      !m_currentMediaKey.empty() && m_mediaPosCallback) {
+        st == PlayerState::Error) &&
+       !m_currentMediaKey.empty() && m_mediaPosCallback &&
+       m_lastProgress.timePos > 0.0) {
     m_mediaPosCallback(m_currentMediaKey, m_lastProgress.timePos,
                        m_lastProgress.duration, true);
   }
@@ -803,6 +844,8 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     // Явное действие пользователя приоритетнее шумового фильтра.
     if (m_stoppedByUser) {
       m_stoppedByUser = false; // Сброс до tab-switch для защитности
+      // Обычно no-op: VideoPanel::Stop() уже сохранил и очистил маркер.
+      FlushResumePosition(true);
       m_tempState = TempPlayState::Stopped;
       m_eofTimer.Stop();
       doReturnToSourceTab();
@@ -818,6 +861,9 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
       break;
 
     // 4. Стандартная логика (EOF / автопереход).
+    // Досмотрено (< 5 с до конца) — очищаем, иначе сохраняем.
+    FlushResumePosition(true);
+
     m_tempState = TempPlayState::Stopped;
     m_autoPausedByTabSwitch = false;
     m_eofTimer.Stop();

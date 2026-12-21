@@ -39,7 +39,7 @@ public:
   virtual void Detach() = 0;
   virtual bool IsAttached() const = 0;
 
-  virtual bool PlayFile(const std::string &path) = 0;
+  virtual bool PlayFile(const std::string &path, double startPosition = 0.0) = 0;
   virtual bool PlayUrl(const std::string &url, double startPosition = 0.0) = 0;
   virtual void Play() = 0;
   virtual void Pause() = 0;
