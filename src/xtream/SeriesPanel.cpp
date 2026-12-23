@@ -2438,6 +2438,14 @@ void SeriesPanel::OnPlayTrailer(const std::string &url,
   ch.setMediaType(MediaType::Vod);
   ch.setStreamId(0);
 
+  // Источник — страница Series (как в PlayEpisode), иначе Stop из трейлера
+  // не вернёт на вкладку. getSeriesPage(), не m_seriesPanel: doReturnToSourceTab
+  // ищет прямой дочерний page notebook.
+  if (m_mainFrame->getSeriesPageIdx() != wxNOT_FOUND &&
+      m_mainFrame->getVideoPanel()) {
+    m_mainFrame->getVideoPanel()->m_playbackSource =
+        m_mainFrame->getSeriesPage();
+  }
   // mediaKey empty — trailer position is not saved.
   m_mainFrame->PlayChannel(ch, 0.0, std::string());
 }

@@ -249,6 +249,48 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     contentSizer->Add(xtreamSizer, 0, wxEXPAND | wxALL, PAD);
   }
 
+  // -------------------------
+  // Block: Restore last playback
+  // -------------------------
+  {
+    wxStaticBox *box = new wxStaticBox(
+        scrolled, wxID_ANY, _U("Restore last playback"));
+    wxStaticBoxSizer *boxSizer = new wxStaticBoxSizer(box, wxVERTICAL);
+
+    wxArrayString choices;
+    choices.Add(_U("Play automatically"));
+    choices.Add(_U("Load paused"));
+    choices.Add(_U("Ask"));
+    choices.Add(_U("Do not restore"));
+
+    m_restoreLastPlaybackRadio = new wxRadioBox(
+        box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+        choices, 1, wxRA_SPECIFY_ROWS);
+
+    const std::string mode = m_config
+        ? m_config->getSetting("restore_last_playback_mode", "ask")
+        : "ask";
+    int sel = 2;
+    if (mode == "auto_play") sel = 0;
+    else if (mode == "auto_pause") sel = 1;
+    else if (mode == "off") sel = 3;
+    m_restoreLastPlaybackRadio->SetSelection(sel);
+    boxSizer->Add(m_restoreLastPlaybackRadio, 0, wxEXPAND | wxALL, INNER_PAD);
+
+    wxStaticText *hint = new wxStaticText(
+        box, wxID_ANY,
+        _U("Applies when the Video tab is opened. Playback resumes from the "
+           "saved position. For live channels pausing drifts away from the "
+           "live edge."));
+    wxFont hf = hint->GetFont();
+    hf.SetPointSize(hf.GetPointSize() - 1);
+    hint->SetFont(hf);
+    hint->SetForegroundColour(*wxLIGHT_GREY);
+    boxSizer->Add(hint, 0, wxALL | wxEXPAND, INNER_PAD);
+
+    contentSizer->Add(boxSizer, 0, wxEXPAND | wxALL, PAD);
+  }
+
   contentSizer->AddStretchSpacer(1);
 
   scrolled->SetSizer(contentSizer);
@@ -380,6 +422,8 @@ void SettingsDialog::RestoreDefaults() {
     m_resumeCompleteSpin->SetValue(95);
   if (m_resumeRewindSpin)
     m_resumeRewindSpin->SetValue(15);
+  if (m_restoreLastPlaybackRadio)
+    m_restoreLastPlaybackRadio->SetSelection(2);
 }
 
 void SettingsDialog::OnRestoreDefaults(wxCommandEvent &WXUNUSED(event)) {
@@ -449,6 +493,16 @@ void SettingsDialog::ApplySettings(bool saveConfig) {
           m_xtreamCatalogModeRadio->GetSelection() == 1 ? "sequential"
                                                         : "parallel");
 
+    if (m_restoreLastPlaybackRadio) {
+      const int sel = m_restoreLastPlaybackRadio->GetSelection();
+      std::string mode = "ask";
+      if (sel == 0) mode = "auto_play";
+      else if (sel == 1) mode = "auto_pause";
+      else if (sel == 3) mode = "off";
+      m_config->setSetting("restore_last_playback_mode", mode);
+      if (mode == "off")
+        m_config->setSetting("last_playback_source", "");
+    }
     m_config->saveSettings();
     m_mainFrame->SetStatusText(_U("Settings saved."), 0);
 

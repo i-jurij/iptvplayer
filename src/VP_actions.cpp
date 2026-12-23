@@ -656,6 +656,22 @@ void VideoPanel::Stop() {
     m_lastProgress = ProgressInfo{};
     m_lastResumeSaveMs = 0;
 
+    // Маркер restore. Пишем ПОСЛЕ FlushResumePosition выше: иначе near-end
+    // предыдущего файла затёр бы только что записанное значение.
+    if (ConfigManager *cfg = GetConfig()) {
+      if (remote) {
+        cfg->setSetting("last_playback_source", "");
+        cfg->setSetting("last_playing_video_path", "");
+      } else {
+        cfg->setSetting("last_playback_source", "video");
+        cfg->setSetting("last_playing_video_path",
+                        std::string(ResumeKey(path).ToUTF8().data()));
+      }
+      cfg->setSetting("last_playing_channel_name", "");
+      cfg->setSetting("last_playing_channel_playlist", "");
+      cfg->saveSettings();
+    }
+
     // ---- Сброс флагов перед новым запуском (защита от залипания) ----
     m_stoppedByUser = false;
     m_wasPlayingBeforeStop = false;
@@ -920,10 +936,30 @@ void VideoPanel::FlushResumePosition(bool clearIfNearEnd) {
 
   const double pos = m_lastProgress.timePos;
   const double dur = m_lastProgress.duration;
-  if (clearIfNearEnd && dur > 0.0 && pos >= dur - kResumeEndMarginSec)
+  if (clearIfNearEnd && dur > 0.0 && pos >= dur - kResumeEndMarginSec) {
     ClearResumePosition(m_currentPlaybackPath);
-  else
+    // Досмотрено → restore не предлагаем.
+    if (ConfigManager *cfg = GetConfig()) {
+      cfg->setSetting("last_playback_source", "");
+      cfg->saveSettings();
+    }
+  } else {
     SaveResumePosition(m_currentPlaybackPath, pos);
+  }
 
   m_currentPlaybackPath.clear();
+}
+
+void VideoPanel::RestoreLocalFile(const wxString &path) {
+  if (path.IsEmpty())
+    return;
+  int idx = -1;
+  const wxString key = ResumeKey(path);
+  for (size_t i = 0; i < m_tempPlaylist.size(); ++i) {
+    if (ResumeKey(m_tempPlaylist[i]) == key) {
+      idx = static_cast<int>(i);
+      break;
+    }
+  }
+  StartTempPlayAsync(path, idx, false, "restore");
 }

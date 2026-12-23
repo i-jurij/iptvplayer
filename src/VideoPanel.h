@@ -138,6 +138,19 @@ public:
   void SetRecordDirectory(const wxString &dir) { m_recordDirectory = dir; }
   bool IsRecording() const { return m_isRecording; }
 
+  // --- Restore last playback ---
+  bool IsIdle() const { return m_tempState == TempPlayState::Idle; }
+  bool IsBackendReady() const {
+    return m_playerController && m_playerController->GetBackend() != nullptr;
+  }
+  // Пауза на первом FileLoaded (режим auto_pause). Pause() здесь не годится:
+  // PlayerController::Pause() имеет debounce 200 мс, а PlayChannel только что
+  // вызвал Play() — пауза была бы отброшена.
+  void RequestPauseOnStart() { m_pauseOnNextPlaying = true; }
+  // Играть сохранённый локальный путь. Если он есть в temp-плейлисте —
+  // запускаем с его индексом, иначе автопереход пойдёт с начала списка.
+  void RestoreLocalFile(const wxString &path);
+
   // --- Рантайм-настройки mpv (для меню) ---
   void SetMpvPropertyAndPersist(const char *name, const std::string &value);
   void ResetMpvPropertyToDefault(const char *name);
@@ -281,6 +294,7 @@ public:
 
 private:
   bool m_stoppedByUser = false;
+  bool m_pauseOnNextPlaying = false;
 
   FocusManager *m_focusManager = nullptr;
 

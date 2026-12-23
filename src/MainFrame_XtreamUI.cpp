@@ -643,6 +643,10 @@ void MainFrame::OnPlayVod(int64_t streamId, bool fromBeginning) {
   // любой старт playback помечает VodInfo как устаревший.
   m_playedFromList = true;
   m_playedFromListId = streamId;
+  // playing id = играющий, а не выделенный: SaveXtreamContext пишет
+  // last_playing_vod_id из m_currentVodStreamId, а OnMovieSelected ставит
+  // его по клику. Play из контекстного меню минует выделение.
+  m_currentVodStreamId = streamId;
 
   PlayChannel(ch, startPosition);
 }

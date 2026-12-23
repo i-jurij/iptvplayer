@@ -21,6 +21,18 @@
 #include <wx/sizer.h>
 #include <wx/statline.h>
 
+// DetermineActiveTabIndex при !playlistFound всегда возвращает Playlists,
+// поэтому вкладку Video выбираем явно — иначе пользователь без плейлистов
+// (только Open File) никогда не получит restore.
+static void SelectSavedVideoTab(wxAuiNotebook *nb, int videoIdx,
+                                ConfigManager *cfg) {
+  if (!nb || !cfg || videoIdx == wxNOT_FOUND)
+    return;
+  if (cfg->getSetting("last_active_tab", "channels") != "video")
+    return;
+  nb->SetSelection(videoIdx);
+}
+
 static wxGauge *makeGauge(wxWindow *parent) {
   return new wxGauge(parent, wxID_ANY, 100, wxDefaultPosition, wxDefaultSize,
                      wxGA_HORIZONTAL | wxGA_SMOOTH);
@@ -85,6 +97,10 @@ void MainFrame::HandleVideoPageChanged(int sel) {
   wxWindow *page = m_notebook->GetPage(sel);
   if (page == m_videoPanel) {
     m_videoPanel->SetTabActive(true);
+    // wxTheApp->CallAfter — тот же хендлер, что у прогрева backend в
+    // SetTabActive. Разные хендлеры дают nondeterministic порядок:
+    // ProcessPendingEvents дренирует очередь MainFrame до пустоты.
+    wxTheApp->CallAfter([this]() { MaybeRestoreLastPlayback(); });
   } else {
     LOG_DEBUG("MainFrame: selection==m_videoPageIdx but "
               "notebook->GetPage(sel) != m_videoPanel; sel=%d page=%p "
@@ -548,12 +564,18 @@ void MainFrame::RestoreLastOpenedPlaylist() {
   if (!cfg || !mgr) return;
 
   std::string title = cfg->getSetting("last_opened_playlist", "");
-  if (title.empty()) return;
+  if (title.empty()) {
+    SelectSavedVideoTab(m_notebook, m_videoPageIdx, cfg);
+    return;
+  }
 
   // Плейлисты уже в памяти (загружены при старте через loadPlaylists).
   // Просто ищем по названию — это строковое сравнение, без загрузки контента.
   Playlist *pl = mgr->findByTitle(title);
-  if (!pl) return;
+  if (!pl) {
+    SelectSavedVideoTab(m_notebook, m_videoPageIdx, cfg);
+    return;
+  }
 
   size_t idx = 0;
   const auto &pls = mgr->getPlaylists();

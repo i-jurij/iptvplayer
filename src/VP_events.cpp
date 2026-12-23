@@ -1,3 +1,4 @@
+#include "ConfigManager.h"
 #include "LogControl.h"
 #include "MainFrame.h"
 #include "Utils_Platform.h"
@@ -789,6 +790,11 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     if (!newPlaybackStarted && liveStreamFailedAtStartup && !m_stoppedByUser) {
       doReturnToSourceTab();
     }
+    // Ошибка → последнее воспроизведение не восстанавливаем.
+    if (ConfigManager *cfg = GetConfig()) {
+      cfg->setSetting("last_playback_source", "");
+      cfg->saveSettings();
+    }
     break;
   }
   case PlayerState::FileLoaded: {
@@ -796,6 +802,13 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     m_fileLoadedThisPlay = true;   // файл реально открыт
     m_wasPlayingBeforeStop = false;
     m_tempState = TempPlayState::FileLoaded;
+    // auto_pause: backend в FILE_LOADED сам ставит pause=no, наш запрос
+    // идёт после. SetPropertyString минует debounce PlayerController.
+    if (m_pauseOnNextPlaying) {
+      m_pauseOnNextPlaying = false;
+      if (m_playerController)
+        m_playerController->SetPropertyString("pause", "yes");
+    }
     break;
   }
   case PlayerState::Playing: {
@@ -863,7 +876,11 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     // 4. Стандартная логика (EOF / автопереход).
     // Досмотрено (< 5 с до конца) — очищаем, иначе сохраняем.
     FlushResumePosition(true);
-
+    // EOF → последнее воспроизведение не восстанавливаем.
+    if (ConfigManager *cfg = GetConfig()) {
+      cfg->setSetting("last_playback_source", "");
+      cfg->saveSettings();
+    }
     m_tempState = TempPlayState::Stopped;
     m_autoPausedByTabSwitch = false;
     m_eofTimer.Stop();

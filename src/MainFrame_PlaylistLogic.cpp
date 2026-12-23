@@ -803,6 +803,16 @@ void MainFrame::CheckAndSuggestPlaylist() {
   if (m_closing || IsBeingDeleted())
     return;
 
+  // Показываем один раз за установку, а не при каждом запуске без
+  // плейлистов. Флаг пишем ДО ShowModal: kill во время диалога не должен
+  // показать его снова. Заодно снимает наложение модалок на старте.
+  if (ConfigManager *cfg = getConfigManager()) {
+    if (cfg->hasSetting("playlist_suggestion_shown"))
+      return;
+    cfg->setSetting("playlist_suggestion_shown", "true");
+    cfg->saveSettings();
+  }
+
   // Показываем вопрос
   wxMessageDialog dlg(
       this,

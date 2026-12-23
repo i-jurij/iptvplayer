@@ -466,6 +466,23 @@ void MainFrame::PlayChannel(const Channel &ch, double startPosition,
     }
   }
 
+  // Live: m_playbackSource выставляется при ВЫДЕЛЕНИИ канала и «липнет».
+  // Пример бага: выделили канал в Channels → выделили другой в Favorites →
+  // вернулись в Channels → Play во встроенной панели программ. Источник
+  // остался m_favoritesPanel, а канал — из Channels. Сверяем с фактически
+  // выделенными каналами и исправляем источник в одной точке для всех
+  // вызывающих (Channels/Favorites list+cards, EPG-панели).
+  if (ch.getMediaType() == MediaType::Live && m_videoPanel) {
+    auto sameChannel = [&ch](const Channel &o) {
+      return o.getName() == ch.getName() && o.getUrl() == ch.getUrl() &&
+             o.getPlaylistName() == ch.getPlaylistName();
+    };
+    if (m_hasLastSelectedChannel && sameChannel(m_lastSelectedChannel))
+      m_videoPanel->m_playbackSource = m_channelsPage;
+    else if (m_hasLastSelectedFavorite && sameChannel(m_lastSelectedFavorite))
+      m_videoPanel->m_playbackSource = m_favoritesPanel;
+  }
+
   // Запускаем воспроизведение
   if (ch.getMediaType() != MediaType::Episode && m_seriesPanel &&
       m_seriesPanel) {
@@ -473,6 +490,37 @@ void MainFrame::PlayChannel(const Channel &ch, double startPosition,
   }
 
   m_videoPanel->PlayChannel(ch, ua, startPosition, mediaKey);
+
+  // Маркер restore — ПОСЛЕ PlayChannel: внутри FlushResumePosition может
+  // очистить last_playback_source для досмотренного локального файла.
+  // Трейлер (Vod без streamId) не пишем: ClearPlayingState выше обнулил
+  // playing-эпизод, и запись "series" стала бы мёртвой. Пусть выживет
+  // запись о предыдущем реальном просмотре.
+  const bool isTrailer =
+      ch.getMediaType() == MediaType::Vod && ch.getStreamId() <= 0;
+  if (!isTrailer) {
+    if (ConfigManager *cfg = getConfigManager()) {
+      std::string src;
+      if (m_videoPanel->m_playbackSource == m_channelsPage)
+        src = "channels";
+      else if (m_videoPanel->m_playbackSource == m_favoritesPanel)
+        src = "favorites";
+      else if (m_videoPanel->m_playbackSource == m_moviesPage)
+        src = "movies";
+      else if (m_videoPanel->m_playbackSource == m_seriesPage)
+        src = "series";
+      cfg->setSetting("last_playback_source", src); // безусловно, включая ""
+      if (src == "channels" || src == "favorites") {
+        cfg->setSetting("last_playing_channel_name", ch.getName());
+        cfg->setSetting("last_playing_channel_playlist", ch.getPlaylistName());
+      } else {
+        cfg->setSetting("last_playing_channel_name", "");
+        cfg->setSetting("last_playing_channel_playlist", "");
+      }
+      cfg->setSetting("last_playing_video_path", "");
+      cfg->saveSettings();
+    }
+  }
 
   // Планируем безопасное переключение: выполняем только если токен актуален
   CallAfter([this, token]() {
@@ -724,4 +772,231 @@ void MainFrame::ResumeAllLogoLoading() {
   if (m_favList) { if (auto *bfl = dynamic_cast<BaseChannelList *>(m_favList)) bfl->ResumeLogoLoading(); }
   if (m_moviesCards) m_moviesCards->ResumeLogoLoading();
   if (m_seriesPanel) m_seriesPanel->ResumeLogoLoading();
+}
+
+// ============================================================================
+// Restore last playback on Video tab entry
+// ============================================================================
+void MainFrame::ClearLastPlayback(ConfigManager *cfg) {
+  if (!cfg)
+    return;
+  cfg->setSetting("last_playback_source", "");
+  cfg->saveSettings();
+}
+
+wxString MainFrame::BuildRestoreTitle(const std::string &src,
+                                      ConfigManager *cfg) {
+  if (!cfg)
+    return wxString();
+
+  if (src == "channels" || src == "favorites") {
+    const wxString ch =
+        wxString::FromUTF8(cfg->getSetting("last_playing_channel_name", ""));
+    const wxString pl = wxString::FromUTF8(
+        cfg->getSetting("last_playing_channel_playlist", ""));
+    if (!pl.IsEmpty())
+      return wxString::Format(_U("Channel: %s / %s"), pl, ch);
+    return wxString::Format(_U("Channel: %s"), ch);
+  }
+
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  auto *mgr = getPlaylistManager();
+  xtream::XtreamDatabase *db =
+      (pl && pl->isXtream() && mgr) ? mgr->GetXtreamDb(*pl) : nullptr;
+
+  if (src == "movies") {
+    int64_t id = 0;
+    try {
+      id = std::stoll(cfg->getSetting("last_playing_vod_id", "0"));
+    } catch (...) {
+    }
+    if (id > 0 && db) {
+      const auto vod = db->GetVod(id);
+      if (!vod.name.empty())
+        return wxString::FromUTF8(vod.name);
+    }
+    return _U("Movie");
+  }
+
+  if (src == "series") {
+    int64_t id = 0;
+    try {
+      id = std::stoll(cfg->getSetting("last_playing_series_id", "0"));
+    } catch (...) {
+    }
+    if (id > 0 && db) {
+      const auto s = db->GetSeries(id);
+      if (!s.name.empty())
+        return wxString::FromUTF8(s.name);
+    }
+    return _U("Series");
+  }
+
+  if (src == "video") {
+    const wxString path =
+        wxString::FromUTF8(cfg->getSetting("last_playing_video_path", ""));
+    if (!path.IsEmpty())
+      return wxFileName(path).GetFullName();
+  }
+  return wxString();
+}
+
+void MainFrame::TryRestoreLastPlayback(const std::string &src,
+                                       ConfigManager *cfg, bool pauseAfter) {
+  if (!cfg || !m_videoPanel)
+    return;
+  bool restored = false;
+
+  if (src == "channels" || src == "favorites") {
+    const wxString chName =
+        wxString::FromUTF8(cfg->getSetting("last_playing_channel_name", ""));
+    const wxString plName = wxString::FromUTF8(
+        cfg->getSetting("last_playing_channel_playlist", ""));
+    Channel found;
+    bool ok = false;
+    auto search = [&](const std::vector<Channel> &list) {
+      // Точное совпадение (playlist, name), затем fallback по имени.
+      for (const auto &c : list) {
+        if (wxString::FromUTF8(c.getName()) == chName &&
+            wxString::FromUTF8(c.getPlaylistName()) == plName) {
+          found = c;
+          ok = true;
+          return;
+        }
+      }
+      for (const auto &c : list) {
+        if (wxString::FromUTF8(c.getName()) == chName) {
+          found = c;
+          ok = true;
+          return;
+        }
+      }
+    };
+    if (src == "channels") {
+      search(m_allChannels);
+      if (ok) {
+        m_videoPanel->m_playbackSource = m_channelsPage;
+        PlayChannel(found, 0.0);
+        restored = true;
+      }
+    } else if (m_application) {
+      search(m_application->getFavoritesManager().list());
+      if (ok) {
+        m_videoPanel->m_playbackSource = m_favoritesPanel;
+        PlayChannel(found, 0.0);
+        restored = true;
+      }
+    }
+  } else if (src == "movies") {
+    int64_t id = 0;
+    try {
+      id = std::stoll(cfg->getSetting("last_playing_vod_id", "0"));
+    } catch (...) {
+    }
+    if (id > 0) {
+      EnsureMoviesPanel(); // иначе m_moviesPageIdx == wxNOT_FOUND и source пуст
+      OnPlayVod(id, /*fromBeginning=*/false);
+      restored = true;
+    }
+  } else if (src == "series") {
+    int64_t seriesId = 0;
+    try {
+      seriesId = std::stoll(cfg->getSetting("last_playing_series_id", "0"));
+    } catch (...) {
+    }
+    const int season = cfg->getInt("last_playing_season", 0);
+    const std::string epId = cfg->getSetting("last_playing_episode_id", "");
+    if (seriesId > 0 && !epId.empty()) {
+      EnsureSeriesPanel();
+      Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+      auto *mgr = getPlaylistManager();
+      xtream::XtreamDatabase *db =
+          (pl && pl->isXtream() && mgr) ? mgr->GetXtreamDb(*pl) : nullptr;
+      if (m_seriesPanel && db) {
+        int epNum = 0;
+        for (const auto &e : db->GetEpisodes(seriesId, season)) {
+          if (e.id == epId) {
+            epNum = e.episodeNum;
+            break;
+          }
+        }
+        if (epNum > 0) {
+          m_seriesPanel->OnSeriesPlayEpisode(seriesId, season, epNum, false);
+          restored = true;
+        }
+      }
+    }
+  } else if (src == "video") {
+    const wxString path =
+        wxString::FromUTF8(cfg->getSetting("last_playing_video_path", ""));
+    if (!path.IsEmpty() && wxFileExists(path)) {
+      m_videoPanel->RestoreLocalFile(path);
+      restored = true;
+    }
+  }
+
+  if (!restored) {
+    ClearLastPlayback(cfg);
+    const wxString msg = _U("Cannot restore last playback: source unavailable.");
+    if (m_isFullscreen)
+      wxMessageBox(msg, _U("Restore"), wxOK | wxICON_INFORMATION, this);
+    else
+      SetStatusText(msg, 1);
+    return;
+  }
+
+  if (pauseAfter)
+    m_videoPanel->RequestPauseOnStart();
+}
+
+void MainFrame::MaybeRestoreLastPlayback() {
+  if (m_videoPanelRestoreAttempted)
+    return;
+
+  LOG_DEBUG(
+      "MaybeRestore: attempted=%d closing=%d videoActive=%d idle=%d ready=%d",
+      (int)m_videoPanelRestoreAttempted, (int)m_closing,
+      (int)IsVideoPageActive(), (int)(m_videoPanel && m_videoPanel->IsIdle()),
+      (int)(m_videoPanel && m_videoPanel->IsBackendReady()));
+
+  if (m_closing || IsBeingDeleted())
+    return;
+  if (!IsVideoPageActive())
+    return;
+  if (!m_videoPanel || !m_videoPanel->IsIdle())
+    return;
+
+  ConfigManager *cfg = getConfigManager();
+  if (!cfg) {
+    m_videoPanelRestoreAttempted = true;
+    return;
+  }
+  const std::string mode = cfg->getSetting("restore_last_playback_mode", "ask");
+  if (mode == "off") {
+    m_videoPanelRestoreAttempted = true;
+    return;
+  }
+  const std::string src = cfg->getSetting("last_playback_source", "");
+  if (src.empty()) {
+    m_videoPanelRestoreAttempted = true;
+    return;
+  }
+
+  m_videoPanelRestoreAttempted = true; // с этого момента попытка зачтена
+
+  if (mode == "ask") {
+    wxMessageDialog dlg(this, BuildRestoreTitle(src, cfg),
+                        _U("Continue watching?"),
+                        wxYES_NO | wxCANCEL | wxICON_QUESTION);
+    dlg.SetYesNoCancelLabels(_U("Yes"), _U("Not now"), _U("Forget"));
+    const int r = dlg.ShowModal();
+    if (r == wxID_CANCEL) {
+      ClearLastPlayback(cfg);
+      return;
+    }
+    if (r != wxID_YES)
+      return;
+  }
+
+  TryRestoreLastPlayback(src, cfg, mode == "auto_pause");
 }

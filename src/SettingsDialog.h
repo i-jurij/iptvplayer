@@ -27,6 +27,7 @@ private:
   wxCheckBox *m_xtreamCatalogAutoupdateCheck = nullptr;
   wxSpinCtrl *m_xtreamCatalogIntervalSpin = nullptr;
   wxRadioBox *m_xtreamCatalogModeRadio = nullptr;
+  wxRadioBox *m_restoreLastPlaybackRadio = nullptr;
   wxButton *m_clearXtreamCacheBtn = nullptr;
   wxStaticText *m_xtreamCacheSizeLabel = nullptr;
 

@@ -69,6 +69,10 @@ public:
   void GoToLevel(Level level);
   bool GoBack();
   void GoBackToLevel(Level target);
+  // Используется MainFrame::TryRestoreLastPlayback. Работает синхронно от БД,
+  // активация панели не требуется.
+  void OnSeriesPlayEpisode(int64_t seriesId, int season, int episodeNum,
+                           bool fromBeginning);
 
   wxSimplebook *GetBook() const { return m_book; }
 
@@ -134,10 +138,8 @@ private:
    // infoJson в БД). Обновляет m_infoSeriesName, счётчики сезонов/эпизодов
    // и resume. Возвращает true, если infoJson в БД непуст (cache-hit).
    bool ShowSeriesInfoFromDb(int64_t seriesId);
-   void OnSeriesPlay(const std::string &mediaKey, size_t index);
-   void OnSeriesPlayEpisode(int64_t seriesId, int season, int episodeNum,
-                            bool fromBeginning);
-   void OnSeasonsButtonClicked();
+    void OnSeriesPlay(const std::string &mediaKey, size_t index);
+    void OnSeasonsButtonClicked();
    void OnPlayTrailer(const std::string &url, const std::string &title);
 
    void DrillIntoSeries(int64_t seriesId, const wxString &seriesName);

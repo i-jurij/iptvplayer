@@ -210,6 +210,7 @@ public:
 
     // --- Startup context save/restore ---
     void SaveStartupContext();
+    void MaybeRestoreLastPlayback();
     void RestoreMoviesContext();
     void RestoreSeriesContext();
     int DetermineActiveTabIndex(const std::string &tab, bool playlistFound) const;
@@ -264,6 +265,12 @@ public:
 
    void CheckAndSuggestPlaylist();
    bool m_playlistSuggestionShown = false;
+   // Restore last playback (one-shot per session).
+   bool m_videoPanelRestoreAttempted = false;
+   void TryRestoreLastPlayback(const std::string &src, ConfigManager *cfg,
+                               bool pauseAfter);
+   wxString BuildRestoreTitle(const std::string &src, ConfigManager *cfg);
+   void ClearLastPlayback(ConfigManager *cfg);
 
    void onAddIPTVPlaylist(wxCommandEvent &event);
    void onAddXtreamPlaylist(wxCommandEvent &event);
