@@ -417,11 +417,24 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
     {
       wxFFile f(wxString::FromUTF8(pngPath), "rb");
       if (f.IsOpened()) {
-        size_t size = f.Length();
-        data.resize(size);
-        f.Read(data.data(), size);
+        // Clamp: на диске файл может быть больше лимита скачивания (старая
+        // версия, повреждение). Гигантский resize бросил бы bad_alloc, его
+        // глотает catch(...) в WorkerLoop → cb не вызывается, слот залипает.
+        // Обрезанный файл не декодируется → ветка ниже удалит его и поставит
+        // permanent — та же политика, что и у download-лимитa.
+        const size_t size = std::min<size_t>(f.Length(), HARD_LIMIT_BYTES);
+        // Конструктор с размером вместо default+resize: одна ветка
+        // аллокации, без in-place append (_M_default_append) — GCC не
+        // выдаёт ложный -Wfree-nonheap-object на деструкторе.
+        std::vector<unsigned char> buf(size);
+        // Короткое чтение ≠ битый файл: не удаляем и не ставим permanent,
+        // отдаём пустой образ — вызывающий перекачает. size==0 → Read не
+        // зовём (nullptr в Read недопустим).
+        if (size && f.Read(buf.data(), size) == size)
+          data.swap(buf); // O(1), без копирования
       }
-    }
+    } // файл закрыт ДО декода и возможного удаления: на Windows открытый
+      // handle блокирует delete.
 
     if (!data.empty()) {
       wxImage img = DecodePngData(data);
@@ -444,11 +457,13 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
     {
       wxFFile f(wxString::FromUTF8(webpPath), "rb");
       if (f.IsOpened()) {
-        size_t size = f.Length();
-        data.resize(size);
-        f.Read(data.data(), size);
+        // См. PNG-блок: clamp от bad_alloc + конструктор с размером.
+        const size_t size = std::min<size_t>(f.Length(), HARD_LIMIT_BYTES);
+        std::vector<unsigned char> buf(size);
+        if (size && f.Read(buf.data(), size) == size)
+          data.swap(buf);
       }
-    }
+    } // файл закрыт ДО декода и возможного удаления (Windows).
 
     if (!data.empty()) {
       wxImage img = DecodeWebpData(data);

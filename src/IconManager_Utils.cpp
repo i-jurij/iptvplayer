@@ -228,9 +228,19 @@ wxImage IconManager::DecodePngData(const std::vector<unsigned char> &data) {
 // ============================================================================
 wxImage IconManager::DecodeWebpData(const std::vector<unsigned char> &data) {
   int w = 0, h = 0;
-
   if (!WebPGetInfo(data.data(), data.size(), &w, &h) || w <= 0 || h <= 0)
     return wxImage();
+
+  // HARD_LIMIT_BYTES ограничивает СЖАТЫЙ размер, не декодированный:
+  // 2 МБ WebP разворачиваются в сотни МБ RGBA. Логотипы маленькие —
+  // отсекаем по пикселям до аллокации. size_t: w*h в int мог бы
+  // переполниться на некорректных заголовках.
+  constexpr size_t kMaxPixels = 8u * 1024u * 1024u; // 8 Мпикс ≈ 32 МБ RGBA
+  const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+  if (pixels > kMaxPixels) {
+    LOG_WARN("IconManager::DecodeWebpData: %dx%d too large, skipped", w, h);
+    return wxImage();
+  }
 
   uint8_t *decoded = WebPDecodeRGBA(data.data(), data.size(), &w, &h);
   if (!decoded)
@@ -244,23 +254,27 @@ wxImage IconManager::DecodeWebpData(const std::vector<unsigned char> &data) {
     WebPFree(decoded);
     return wxImage();
   }
-  unsigned char *alpha =
-      new (std::nothrow) unsigned char[w * h];
+
+  // Alpha: буфер выделяет и освобождает сам wxImage. Раньше здесь был
+  // new[] + SetAlpha(alpha, /*static_data=*/true) — при static_data=true
+  // wxImage НЕ владеет буфером, а код его не освобождал → утечка w*h
+  // байт на каждый декод. InitAlpha() снимает и утечку, и вопрос
+  // совпадения аллокаторов (никаких malloc/new/delete вручную).
+  img.InitAlpha();
+  unsigned char *alpha = img.GetAlpha();
   if (!alpha) {
     WebPFree(decoded);
     return wxImage();
   }
 
-  for (int i = 0; i < w * h; ++i) {
+  for (size_t i = 0; i < pixels; ++i) {
     rgb[i * 3 + 0] = decoded[i * 4 + 0];
     rgb[i * 3 + 1] = decoded[i * 4 + 1];
     rgb[i * 3 + 2] = decoded[i * 4 + 2];
     alpha[i] = decoded[i * 4 + 3];
   }
 
-  img.SetAlpha(alpha, true);
   WebPFree(decoded);
-
   if (!img.IsOk() || img.GetWidth() <= 1 || img.GetHeight() <= 1)
     return wxImage();
   return img;
