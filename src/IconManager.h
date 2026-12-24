@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,11 +78,32 @@ public:
   // Удаляет все иконки (вся папка icons)
   static ErrorCode DeleteAllIcons();
 
-  // Удалить иконки, не читанные ttlDays дней (по st_atime). Обходит
-  // icons/*/original/, для базы (.webp/.png/.svg) старше threshold —
-  // удаляет базу + siblings (.marker/.marker.retry/.marker.5xx).
-  // Возвращает число удалённых баз. Вызывать из фонового потока.
-  static size_t SweepStaleIcons(int ttlDays);
+  // Постеры VOD/Series/сезонов/эпизодов: отдельный каталог posters/,
+  // имя = normalized(mediaKey)_hash16(url). Смена URL или исчезновение
+  // из каталога делают файл сиротой для SweepPostersNotInDb.
+  // mediaKey сезонов содержит series_id ("season:<sid>:<N>"), эпизодов —
+  // id Xtream уже включает series_id ("episode:<sid>:...").
+  static std::string GetPosterPath(const std::string &playlist,
+                                   const std::string &mediaKey,
+                                   const std::string &url);
+
+  static std::string PosterNameFor(const std::string &mediaKey,
+                                   const std::string &url);
+
+  // Постерный ли pseudo-channel (vod:/series:/season:/episode:).
+  static bool IsPosterChannel(const std::string &mediaKey);
+
+  // Удалить в posters/ сироты: точное сверение имён для vod_/series_,
+  // по series_id — для season_/episode_. Вызывать из фонового потока.
+  static void SweepPostersNotInDb(const std::string &safePlaylist,
+                                  const std::set<std::string> &keepExact,
+                                  const std::set<int64_t> &keepSeriesIds);
+
+  // Фоновая обёртка: плейлист нормализуется, наборы копируются в задачу.
+  static void SweepPostersNotInDbAsync(const std::string &playlist,
+                                       std::set<std::string> keepExact,
+                                       std::set<int64_t> keepSeriesIds);
+
   // Очистка иконок плейлиста: удаляет орфанов (файлы каналов, которых нет
   // в списке) всех типов — .webp/.png/.svg и их маркеры. За один проход
   // по каталогу, с классификацией по суффиксу.
@@ -133,7 +155,8 @@ private:
   // ни повторного вызова cb.
   static wxImage LoadMasterFromDisk(const std::string &playlist,
                                     const std::string &channel,
-                                    IconCallback cb, bool &asyncStarted);
+                                    const std::string &url, IconCallback cb,
+                                    bool &asyncStarted);
 
   // Скачивание → ProcessDownloadedIconAsync → decode → bitmap
   static void DownloadAndProcessAsync(const std::string &playlist,

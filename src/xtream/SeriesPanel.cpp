@@ -1230,7 +1230,8 @@ void SeriesPanel::PopulateSeasonsCards() {
   items.reserve(m_currentSeasons.size());
   for (const auto &s : m_currentSeasons) {
     PosterItem item;
-    item.mediaKey = "season:" + std::to_string(s.seasonNumber);
+    item.mediaKey = "season:" + std::to_string(m_currentSeriesId) + ":" +
+                    std::to_string(s.seasonNumber);
     if (!s.name.empty())
       item.name = s.name;
     else if (s.seasonNumber == 0)

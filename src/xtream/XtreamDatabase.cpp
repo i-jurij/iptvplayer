@@ -3092,4 +3092,83 @@ XtreamDatabase::GetAllLiveStreams() const {
   }
 }
 
+std::vector<std::pair<int64_t, std::string>>
+XtreamDatabase::GetVodCatalogPosters(int64_t afterStreamId, int limit) const {
+  std::vector<std::pair<int64_t, std::string>> out;
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return out;
+  const bool useRead = m_impl->readOpen.load(std::memory_order_acquire);
+  std::lock_guard<std::recursive_mutex> lock(useRead ? m_impl->readMutex
+                                                     : m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return out;
+  Database &db = useRead ? m_impl->readDb : m_impl->writeDb;
+
+  if (limit <= 0)
+    limit = 500;
+  if (limit > 5000)
+    limit = 5000;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "SELECT s.stream_id, s.stream_icon "
+        "FROM vod_streams s "
+        "JOIN vod_category_map m ON s.stream_id = m.stream_id "
+        "WHERE s.stream_id > ? "
+        "GROUP BY s.stream_id ORDER BY s.stream_id LIMIT ?");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, wxLongLong(afterStreamId));
+    stmt.Bind(2, limit);
+    ResultSet rs = stmt.ExecuteQuery();
+    while (rs.NextRow())
+      out.emplace_back(rs.GetInt64(0).GetValue(),
+                       std::string(rs.GetString(1).utf8_str().data()));
+    return out;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::GetVodCatalogPosters: %s",
+              e.GetMessage().utf8_str().data());
+    return out;
+  }
+}
+
+std::vector<std::pair<int64_t, std::string>>
+XtreamDatabase::GetSeriesCatalogPosters(int64_t afterSeriesId,
+                                        int limit) const {
+  std::vector<std::pair<int64_t, std::string>> out;
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return out;
+  const bool useRead = m_impl->readOpen.load(std::memory_order_acquire);
+  std::lock_guard<std::recursive_mutex> lock(useRead ? m_impl->readMutex
+                                                     : m_impl->writeMutex);
+  if (!m_impl->open.load(std::memory_order_acquire))
+    return out;
+  Database &db = useRead ? m_impl->readDb : m_impl->writeDb;
+
+  if (limit <= 0)
+    limit = 500;
+  if (limit > 5000)
+    limit = 5000;
+
+  try {
+    Statement stmt = db.PrepareStatement(
+        "SELECT s.series_id, s.cover "
+        "FROM series s "
+        "JOIN series_category_map m ON s.series_id = m.series_id "
+        "WHERE s.series_id > ? "
+        "GROUP BY s.series_id ORDER BY s.series_id LIMIT ?");
+    StatementGuard guard(stmt);
+    stmt.Bind(1, wxLongLong(afterSeriesId));
+    stmt.Bind(2, limit);
+    ResultSet rs = stmt.ExecuteQuery();
+    while (rs.NextRow())
+      out.emplace_back(rs.GetInt64(0).GetValue(),
+                       std::string(rs.GetString(1).utf8_str().data()));
+    return out;
+  } catch (const wxSQLite3::Exception &e) {
+    LOG_ERROR("XtreamDatabase::GetSeriesCatalogPosters: %s",
+              e.GetMessage().utf8_str().data());
+    return out;
+  }
+}
+
 } // namespace xtream

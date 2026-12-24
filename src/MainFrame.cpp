@@ -244,19 +244,6 @@ MainFrame::MainFrame(Application *app)
     });
   }
 
-  // TTL sweep stale icons: однократно на старте. Асинхронно — не блокируем
-  // UI файловым обходом. TTL из конфига (icon_ttl_days, default 30; 0 = off).
-  // Покрывает: legacy icons/default/, legacy season_<num>.webp, orphan
-  // VOD/Series (удалённые из БД), orphans пропущенные DeletePlaylistIcons.
-  {
-    auto *cfg = getConfigManager();
-    int ttlDays = cfg ? cfg->getInt("icon_ttl_days", 30) : 30;
-    if (ttlDays > 0) {
-      std::thread([ttlDays]() {
-        IconManager::SweepStaleIcons(ttlDays);
-      }).detach();
-    }
-  }
 }
 
 MainFrame::~MainFrame() {

@@ -409,9 +409,10 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
           fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0) {
         const std::string chan = fn.substr(0, fn.size() - suffix.size());
         const bool isValid = validSet.count(chan) != 0;
-        const bool isPoster =
-            chan.rfind("vod_", 0) == 0 || chan.rfind("series_", 0) == 0;
-        bool remove = !isValid && !isPoster;
+        // После переезда постеров в posters/ здесь остаются только
+        // логотипы каналов; легаси-постеры (vod_/series_/season_/
+        // episode_) выметаются первым же cleanup'ом.
+        bool remove = !isValid;
         if (!remove && clearPermanentForValid && suffix == ".marker")
           remove = true;
         if (remove)
@@ -424,79 +425,98 @@ void IconManager::CleanupUnusedIcons(const std::string &playlist,
   MarkerIndexPurgePlaylist(safePlaylist);
 }
 
-size_t IconManager::SweepStaleIcons(int ttlDays) {
-  if (ttlDays <= 0)
-    return 0;
+// ============================================================================
+//  SweepPostersNotInDb — сироты постеров по сверке с каталогом БД
+// ============================================================================
 
+// "season_<sid>_<n>_<hash>" / "episode_<sid>_<...>_<hash>" → series id.
+static bool ExtractSeriesIdFromName(const std::string &base, int64_t &out) {
+  const size_t u = base.find('_');
+  if (u == std::string::npos)
+    return false;
+  const size_t end = base.find('_', u + 1);
+  const size_t len = (end == std::string::npos ? base.size() : end) - (u + 1);
+  if (len == 0 || len > 18)
+    return false;
+  for (size_t i = u + 1; i < u + 1 + len; ++i)
+    if (base[i] < '0' || base[i] > '9')
+      return false;
+  out = std::strtoll(base.c_str() + u + 1, nullptr, 10);
+  return true;
+}
+
+void IconManager::SweepPostersNotInDb(const std::string &safePlaylist,
+                                      const std::set<std::string> &keepExact,
+                                      const std::set<int64_t> &keepSeriesIds) {
   namespace fs = std::filesystem;
-  const time_t threshold =
-      time(nullptr) - static_cast<time_t>(ttlDays) * 86400;
-  const fs::path iconsBase = ToFsPath(GetCacheDir()) / "icons";
+  const fs::path dir =
+      ToFsPath(GetCacheDir()) / "icons" / ToFsPath(safePlaylist) / "posters";
   std::error_code ec;
-  if (!fs::exists(iconsBase, ec) || ec)
-    return 0;
+  if (!fs::exists(dir, ec) || ec)
+    return;
 
-  static const char *kBaseExts[] = {".webp", ".png", ".svg"};
-  static const char *kSiblingExts[] = {".marker", ".marker.retry",
-                                       ".marker.5xx"};
+  // Длинные суффиксы раньше коротких: "X.marker.retry" не должен
+  // обрезаться до "X.marker". Файлы с неизвестным суффиксом не трогаем.
+  static const char *kSuffixes[] = {".marker.retry", ".marker.5xx",
+                                    ".marker",       ".webp",
+                                    ".png",          ".svg"};
   size_t removed = 0;
 
   try {
-    for (auto &plDir : fs::directory_iterator(
-             iconsBase, fs::directory_options::skip_permission_denied)) {
-      if (!plDir.is_directory())
-        continue;
-      const fs::path origDir = plDir.path() / "original";
+    for (auto &entry : fs::directory_iterator(
+             dir, fs::directory_options::skip_permission_denied)) {
       std::error_code ec2;
-      if (!fs::exists(origDir, ec2) || ec2)
+      if (!entry.is_regular_file(ec2) || ec2)
         continue;
 
-      for (auto &entry : fs::directory_iterator(
-               origDir, fs::directory_options::skip_permission_denied)) {
-        if (!entry.is_regular_file())
-          continue;
-
-        const std::string fn = entry.path().filename().string();
-        std::string baseName;
-        bool isBase = false;
-        for (const char *ext : kBaseExts) {
-          const std::string e(ext);
-          if (fn.size() > e.size() &&
-              fn.compare(fn.size() - e.size(), e.size(), e) == 0) {
-            baseName = fn.substr(0, fn.size() - e.size());
-            isBase = true;
-            break;
+      const std::string fn = entry.path().filename().string();
+      for (const char *sfx : kSuffixes) {
+        const std::string suffix(sfx);
+        if (fn.size() > suffix.size() &&
+            fn.compare(fn.size() - suffix.size(), suffix.size(), suffix) == 0) {
+          const std::string base = fn.substr(0, fn.size() - suffix.size());
+          bool keep = false;
+          if (base.rfind("season_", 0) == 0 ||
+              base.rfind("episode_", 0) == 0) {
+            // Сезоны/эпизоды: сверяем встроенный series_id с каталогом.
+            // Непарсимое имя (битое/легаси) → удалить; постер скачается
+            // заново при следующем показе — самовосстановление.
+            int64_t sid = 0;
+            keep = ExtractSeriesIdFromName(base, sid) &&
+                   keepSeriesIds.count(sid) != 0;
+          } else {
+            keep = keepExact.count(base) != 0;
           }
+          if (!keep) {
+            fs::remove(entry.path(), ec2); // не удалилось — доедет в след. sweep
+            if (!ec2)
+              ++removed;
+          }
+          break; // суффикс найден — решение принято
         }
-        if (!isBase)
-          continue;
-
-        struct stat st;
-        if (stat(entry.path().c_str(), &st) != 0)
-          continue;
-        if (st.st_atime > threshold)
-          continue; // fresh — keep
-
-        // stale → delete base + siblings
-        for (const char *ext : kBaseExts) {
-          const fs::path p = origDir / (baseName + ext);
-          std::error_code rmEc;
-          fs::remove(p, rmEc);
-        }
-        for (const char *ext : kSiblingExts) {
-          const fs::path p = origDir / (baseName + ext);
-          std::error_code rmEc;
-          fs::remove(p, rmEc);
-        }
-        ++removed;
       }
     }
   } catch (const fs::filesystem_error &e) {
-    LOG_WARN("IconManager::SweepStaleIcons: %s", e.what());
+    LOG_WARN("IconManager::SweepPostersNotInDb[%s]: %s",
+             safePlaylist.c_str(), e.what());
   }
 
   if (removed > 0)
-    LOG_INFO("IconManager::SweepStaleIcons: removed %zu stale icons "
-             "(ttl=%d days)", removed, ttlDays);
-  return removed;
+    LOG_INFO("IconManager::SweepPostersNotInDb[%s]: removed %zu orphans",
+             safePlaylist.c_str(), removed);
+}
+
+void IconManager::SweepPostersNotInDbAsync(const std::string &playlist,
+                                           std::set<std::string> keepExact,
+                                           std::set<int64_t> keepSeriesIds) {
+  if (shuttingDown.load())
+    return;
+  const std::string safe =
+      NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
+  EnqueueTask([safe, keep = std::move(keepExact),
+               ids = std::move(keepSeriesIds)]() {
+    if (paused.load())
+      return;
+    SweepPostersNotInDb(safe, keep, ids);
+  });
 }

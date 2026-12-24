@@ -87,22 +87,6 @@ void RemoveFileIfExists(const wxString &path) {
     wxRemoveFile(path);
 }
 
-// Update atime manually — defense against noatime mount (relatime updates
-// atime itself once per day). Called after successful decode so TTL sweep
-// sees the file as fresh.
-void TouchAtime(const std::string &path) {
-#if !defined(_WIN32)
-  struct timespec times[2];
-  times[0].tv_sec = time(nullptr);
-  times[0].tv_nsec = 0;
-  times[1].tv_sec = 0;
-  times[1].tv_nsec = UTIME_OMIT;
-  utimensat(AT_FDCWD, path.c_str(), times, 0);
-#else
-  (void)path;
-#endif
-}
-
 // Negative cache: RAM-карта активных маркеров. Диск — источник истины,
 // карта заполняется лениво, снимается всеми путями удаления маркеров.
 struct MarkerInfo {
@@ -127,7 +111,8 @@ std::string MakeMarkerIdxKey(const std::string &playlist,
          "/" + NormalizeFileNameForDisk(channel.empty() ? "channel" : channel);
 }
 
-// Ключ карты из пути "<cache>/icons/<playlist>/original/<channel><suffix>".
+// Ключ карты из пути
+// "<cache>/icons/<playlist>/{original|posters}/<channel><suffix>".
 bool MarkerKeyFromPath(const std::string &path, std::string &keyOut) {
   std::string p = path;
   std::replace(p.begin(), p.end(), '\\', '/');
@@ -135,16 +120,22 @@ bool MarkerKeyFromPath(const std::string &path, std::string &keyOut) {
                                     ".webp",         ".png",        ".svg"};
   const std::string kIcons = "/icons/";
   const std::string kOrig = "/original/";
+  const std::string kPosters = "/posters/";
   const size_t a = p.find(kIcons);
   if (a == std::string::npos)
     return false;
   const size_t plStart = a + kIcons.size();
-  const size_t b = p.find(kOrig, plStart);
+  size_t b = p.find(kOrig, plStart);
+  size_t segLen = kOrig.size();
+  if (b == std::string::npos) {
+    b = p.find(kPosters, plStart);
+    segLen = kPosters.size();
+  }
   if (b == std::string::npos)
     return false;
-  if (p.find('/', b + kOrig.size()) != std::string::npos)
+  if (p.find('/', b + segLen) != std::string::npos)
     return false;
-  std::string channel = p.substr(b + kOrig.size());
+  std::string channel = p.substr(b + segLen);
   for (const char *sfx : kSuffixes) {
     const std::string s(sfx);
     if (channel.size() > s.size() &&
@@ -260,6 +251,46 @@ void IconManager::Shutdown() {
 }
 
 // ============================================================================
+//  Постеры VOD/Series/сезонов/эпизодов: имя файла = normalized(mediaKey)_hash16(url)
+// ============================================================================
+
+static uint64_t Fnva1a64(const std::string &s) {
+  uint64_t h = 1469598103934665603ull;
+  for (unsigned char c : s) {
+    h ^= c;
+    h *= 1099511628211ull;
+  }
+  return h;
+}
+
+std::string IconManager::PosterNameFor(const std::string &mediaKey,
+                                       const std::string &url) {
+  static const char *hex = "0123456789abcdef";
+  const uint64_t h = Fnva1a64(url);
+  std::string hs(16, '0');
+  for (int i = 0; i < 16; ++i)
+    hs[15 - i] = hex[(h >> (i * 4)) & 0xF];
+  const std::string safeKey =
+      NormalizeFileNameForDisk(mediaKey.empty() ? "poster" : mediaKey);
+  return safeKey + "_" + hs;
+}
+
+std::string IconManager::GetPosterPath(const std::string &playlist,
+                                       const std::string &mediaKey,
+                                       const std::string &url) {
+  const std::string safePlaylist =
+      NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
+  return GetCacheDir() + "/icons/" + safePlaylist + "/posters/" +
+         PosterNameFor(mediaKey, url) + ".webp";
+}
+
+bool IconManager::IsPosterChannel(const std::string &mediaKey) {
+  return mediaKey.rfind("vod:", 0) == 0 || mediaKey.rfind("series:", 0) == 0 ||
+         mediaKey.rfind("season:", 0) == 0 ||
+         mediaKey.rfind("episode:", 0) == 0;
+}
+
+// ============================================================================
 //  EnsureIconAsync — главный API IconManager
 //  Загружает master-логотип (оригинальный размер), без рескейла.
 //  Работает строго асинхронно, callback вызывается в UI-потоке.
@@ -288,7 +319,12 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
     return;
   }
 
-  if (IsNegativeCached(playlist, channel)) {
+  // Постеры: ключ negative-cache = имя файла на диске (mediaKey + хэш
+  // URL) — совпадает с ключом, который MarkerIndexUpsertIfEpoch пишет
+  // из пути маркера в posters/.
+  if (IsNegativeCached(playlist, IsPosterChannel(channel)
+                                        ? PosterNameFor(channel, url)
+                                        : channel)) {
     SafeCallReady(cb, wxImage());
     return;
   }
@@ -303,7 +339,7 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
       [playlist, channel, url, cb, priority]() {
         bool asyncStarted = false;
         const wxImage bmp =
-            LoadMasterFromDisk(playlist, channel, cb, asyncStarted);
+            LoadMasterFromDisk(playlist, channel, url, cb, asyncStarted);
 
         // SVG: результат доставляется из RenderSvgOnUiThread — сюда
         // попадаем только когда svg-файл был на диске и рендер запущен.
@@ -344,14 +380,24 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
 
 wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
                                         const std::string &channel,
-                                        IconCallback cb, bool &asyncStarted) {
+                                        const std::string &url, IconCallback cb,
+                                        bool &asyncStarted) {
   asyncStarted = false;
 
   if (shuttingDown.load())
     return wxImage();
 
-  const std::string svgPath = GetSvgPath(playlist, channel);
-  const std::string webpPath = GetIconPath(playlist, channel);
+  // Постеры VOD/Series/сезонов/эпизодов идут в posters/ с хэшем URL
+  // в имени; каналы — как раньше, в original/.
+  const bool isPoster = IsPosterChannel(channel);
+  std::string svgPath, webpPath;
+  if (isPoster) {
+    webpPath = GetPosterPath(playlist, channel, url);
+    svgPath = webpPath.substr(0, webpPath.size() - 5) + ".svg";
+  } else {
+    svgPath = GetSvgPath(playlist, channel);
+    webpPath = GetIconPath(playlist, channel);
+  }
   const std::string pngPath = webpPath.substr(0, webpPath.size() - 5) + ".png";
   const std::string markerPath =
       webpPath.substr(0, webpPath.size() - 5) + ".marker";
@@ -402,7 +448,6 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
               }
               // Успех → маркеры канала больше не актуальны
               ClearChannelMarkers(markerPath);
-              TouchAtime(svgPath);
               SafeCallReady(cb, bmp);
             });
         asyncStarted = true;
@@ -446,7 +491,6 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
         return wxImage();
       }
       ClearChannelMarkers(markerPath);
-      TouchAtime(pngPath);
       return img;
     }
   }
@@ -473,7 +517,6 @@ wxImage IconManager::LoadMasterFromDisk(const std::string &playlist,
         return wxImage();
       }
       ClearChannelMarkers(markerPath);
-      TouchAtime(webpPath);
       return img;
     }
   }
@@ -875,7 +918,10 @@ void IconManager::DownloadAndProcessAsync(const std::string &playlist,
     return;
   }
 
-  const std::string basePath = GetIconPath(playlist, channel);
+  const bool isPoster = IsPosterChannel(channel);
+  const std::string basePath =
+      isPoster ? GetPosterPath(playlist, channel, url)
+               : GetIconPath(playlist, channel);
   const std::string markerPath =
       basePath.substr(0, basePath.size() - 5) + ".marker";
 

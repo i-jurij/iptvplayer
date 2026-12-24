@@ -144,6 +144,13 @@ public:
   std::vector<VodStream> GetAllVodPage(int64_t afterStreamId, int limit) const;
   int64_t GetVodCountAll() const;
 
+  // Постеры каталога VOD (JOIN с category_map: исчезнувший с сервера
+  // фильм выпадает из map при перезаписи и считается сиротой, даже если
+  // строка осталась в vod_streams). GROUP BY stream_id — фильм может
+  // быть в нескольких категориях. Keyset pagination.
+  std::vector<std::pair<int64_t, std::string>>
+  GetVodCatalogPosters(int64_t afterStreamId, int limit) const;
+
   // vod_info: один объект на stream_id, кэш ответа get_vod_info.
   // fetched_at — unix epoch, 0 = не задан (вызывающий заполняет).
   bool InsertVodInfo(int64_t streamId, const std::string &infoJson,
@@ -166,6 +173,10 @@ public:
   // view).
   std::vector<Series> GetAllSeriesPage(int64_t afterSeriesId, int limit) const;
   int64_t GetSeriesCountAll() const;
+
+  // Постеры каталога Series — см. GetVodCatalogPosters.
+  std::vector<std::pair<int64_t, std::string>>
+  GetSeriesCatalogPosters(int64_t afterSeriesId, int limit) const;
 
   struct Season {
     int64_t seriesId = 0;

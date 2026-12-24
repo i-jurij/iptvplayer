@@ -2,6 +2,7 @@
 #include "ConfigManager.h"
 #include "ErrorCode.h"
 #include "EventIDs.h"
+#include "IconManager.h"
 #include "LogControl.h"
 #include "LogoCache.h"
 #include "M3UExporter.h"
@@ -39,6 +40,7 @@
 #include <iomanip>
 #include <iostream>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -380,6 +382,46 @@ RefreshLiveCatalogCore(xtream::XtreamApiClient *client,
   return result;
 }
 
+// ---- Sweep постеров: keep-наборы актуальных имён ----
+// Согласовано с IconManager::PosterNameFor. Вызывается из
+// RefreshVodCatalogCore / RefreshSeriesCatalogCore — они возвращают true
+// только при полном успехе refresh (Commit прошёл), поэтому список в БД
+// полный и sweep не снесёт живые постеры. Оба набора всегда собираются
+// полностью: постеры серий не сносятся после VOD-refresh (их точные имена
+// уже в keepExact), постеры фильмов — после Series-refresh.
+void SweepPostersKeepAndSweep(const Playlist &playlist,
+                              xtream::XtreamDatabase *db) {
+  if (!db)
+    return;
+  std::set<std::string> keepExact;
+  std::set<int64_t> keepSeriesIds;
+  int64_t after = 0;
+  for (;;) {
+    auto page = db->GetVodCatalogPosters(after, 5000);
+    if (page.empty())
+      break;
+    for (const auto &[id, url] : page)
+      keepExact.insert(IconManager::PosterNameFor(
+          "vod:" + std::to_string(id), url));
+    after = page.back().first;
+  }
+  int64_t afterS = 0;
+  for (;;) {
+    auto page = db->GetSeriesCatalogPosters(afterS, 5000);
+    if (page.empty())
+      break;
+    for (const auto &[id, url] : page) {
+      keepExact.insert(IconManager::PosterNameFor(
+          "series:" + std::to_string(id), url));
+      keepSeriesIds.insert(id);
+    }
+    afterS = page.back().first;
+  }
+  IconManager::SweepPostersNotInDbAsync(playlist.getTitle(),
+                                        std::move(keepExact),
+                                        std::move(keepSeriesIds));
+}
+
 bool RefreshVodCatalogCore(xtream::XtreamApiClient *client,
                            xtream::XtreamDatabase *db, const Playlist &playlist,
                            const std::atomic<bool> &cancelFlag) {
@@ -405,7 +447,8 @@ bool RefreshVodCatalogCore(xtream::XtreamApiClient *client,
     db->UpsertCategory(cat);
   }
   LOG_INFO("PlaylistManager::RefreshVodCatalog: '%s' done (hasVod=%d)",
-           playlist.getTitle().c_str(), vodCats.empty() ? 0 : 1);
+            playlist.getTitle().c_str(), vodCats.empty() ? 0 : 1);
+  SweepPostersKeepAndSweep(playlist, db);
   return true;
 }
 
@@ -435,7 +478,8 @@ bool RefreshSeriesCatalogCore(xtream::XtreamApiClient *client,
     db->UpsertCategory(cat);
   }
   LOG_INFO("PlaylistManager::RefreshSeriesCatalog: '%s' done (hasSeries=%d)",
-           playlist.getTitle().c_str(), seriesCats.empty() ? 0 : 1);
+            playlist.getTitle().c_str(), seriesCats.empty() ? 0 : 1);
+  SweepPostersKeepAndSweep(playlist, db);
   return true;
 }
 } // namespace
