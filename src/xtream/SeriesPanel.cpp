@@ -532,6 +532,14 @@ xtream::XtreamApiClient *SeriesPanel::GetClient() const {
   return mgr ? mgr->GetXtreamClient() : nullptr;
 }
 
+std::shared_ptr<xtream::XtreamApiClient>
+SeriesPanel::GetClientShared() const {
+  if (!m_mainFrame)
+    return nullptr;
+  auto *mgr = m_mainFrame->getPlaylistManager();
+  return mgr ? mgr->GetXtreamClientShared() : nullptr;
+}
+
 void SeriesPanel::OnActivated() {
   Playlist *pl = GetCurrentPlaylist();
   LOG_DEBUG("SeriesPanel::OnActivated: pl=%p isXtream=%d hasSeries=%d "
@@ -1147,7 +1155,8 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
     return;
   }
 
-  auto *client = GetClient();
+  // shared_ptr copy — survives PlaylistManager destruction (UAF fix).
+  auto client = GetClientShared();
   Playlist *pl = GetCurrentPlaylist();
   if (!client || !pl)
     return;
@@ -2195,9 +2204,19 @@ void SeriesPanel::PauseLogoLoading() {
   }
 }
 
+// Fix asymmetry with PauseLogoLoading: invalidate+refresh on resume so
+// placeholder tiles are replaced by actual posters immediately.
 void SeriesPanel::ResumeLogoLoading() {
-  if (m_cards) m_cards->ResumeLogoLoading();
-  if (m_seasonsCards) m_seasonsCards->ResumeLogoLoading();
+  if (m_cards) {
+    m_cards->ResumeLogoLoading();
+    m_cards->InvalidateAll();
+    m_cards->RefreshCards();
+  }
+  if (m_seasonsCards) {
+    m_seasonsCards->ResumeLogoLoading();
+    m_seasonsCards->InvalidateAll();
+    m_seasonsCards->RefreshCards();
+  }
 }
 
 void SeriesPanel::OnSeriesInfoSelected(const std::string &mediaKey,
@@ -2290,7 +2309,8 @@ void SeriesPanel::StartSeriesInfoFetch(int64_t seriesId) {
 
   Playlist *pl = GetCurrentPlaylist();
   auto dbShared = GetDbShared();
-  auto *client = GetClient();
+  // shared_ptr copy — survives PlaylistManager destruction (UAF fix).
+  auto client = GetClientShared();
   if (!pl || !client || !dbShared) {
     m_activeInfoFetchId = 0; // слот не залипает
     m_infoShownOk = false;

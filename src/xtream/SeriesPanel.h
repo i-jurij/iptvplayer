@@ -167,6 +167,8 @@ private:
   xtream::XtreamDatabase *GetDb() const;  // main-thread sync only
   std::shared_ptr<xtream::XtreamDatabase> GetDbShared() const;  // workers
   xtream::XtreamApiClient *GetClient() const;
+  std::shared_ptr<xtream::XtreamApiClient>
+  GetClientShared() const; // for worker threads
 
   MainFrame *m_mainFrame = nullptr;
   wxSimplebook *m_book = nullptr;

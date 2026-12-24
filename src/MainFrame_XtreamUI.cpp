@@ -530,7 +530,8 @@ void MainFrame::StartVodInfoFetch(int64_t streamId) {
     return;
 
   auto db = mgr->GetXtreamDbShared(*pl);
-  auto *client = mgr->GetXtreamClient();
+  // shared_ptr — survives PlaylistManager destruction (UAF fix).
+  auto client = mgr->GetXtreamClientShared();
   if (!db || !client)
     return;
 

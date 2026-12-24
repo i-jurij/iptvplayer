@@ -62,6 +62,33 @@ PosterLayoutDips ComputePosterLayout(int displayW_Dip) {
   return L;
 }
 
+// Rounded-rect alpha mask for the rating badge: alphaVal inside, 0 outside.
+// GDI brushes ignore colour alpha, so the badge is pre-blended into a small
+// 32bpp bitmap and drawn via DrawBitmap (AlphaBlend SourceOver) onto the
+// tile DIB. Corner radius is tiny (4 DIP), a binary mask is sufficient.
+void BuildRoundedAlphaMask(wxImage &img, int r, unsigned char alphaVal) {
+  const int w = img.GetWidth();
+  const int h = img.GetHeight();
+  r = std::max(0, std::min(r, std::min(w, h) / 2));
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const double cx = x + 0.5;
+      const double cy = y + 0.5;
+      double dx = 0.0, dy = 0.0;
+      if (cx < r)
+        dx = r - cx;
+      else if (cx > w - r)
+        dx = cx - (w - r);
+      if (cy < r)
+        dy = r - cy;
+      else if (cy > h - r)
+        dy = cy - (h - r);
+      img.SetAlpha(x, y,
+                   (dx * dx + dy * dy <= double(r) * r) ? alphaVal : 0);
+    }
+  }
+}
+
 Channel ConvertToChannel(const PosterItem &item) {
   Channel ch;
   ch.setName(item.name);
@@ -319,7 +346,17 @@ void PosterCards::RenderTile(size_t index) {
     return;
 
   auto dip = [this](int v) { return wxWindow::FromDIP(v, this); };
-  wxBitmap bmp(physCardW, physCardH);
+  // Tile bitmap: 32bpp with alpha initialized opaque (InitAlpha fills 255).
+  // GDI fills and text write only RGB and leave alpha as is; without init
+  // it stays 0 and AlphaBlend (poster above, badge below) would blend
+  // against a transparent background. With alpha=255, SourceOver keeps
+  // alpha=255 everywhere.
+  wxBitmap bmp;
+  {
+    wxImage init(physCardW, physCardH);
+    init.InitAlpha();
+    bmp = wxBitmap(init);
+  }
   bmp.SetScaleFactor(cs);
   wxMemoryDC mdc(bmp);
 
@@ -381,7 +418,7 @@ void PosterCards::RenderTile(size_t index) {
   if (!drewPoster) {
     const wxString firstChar = wxString::FromUTF8(item.name).Left(1).Upper();
     if (!firstChar.IsEmpty()) {
-      wxFont f = wxFontInfo(dip(64)).Bold();
+      wxFont f = wxFontInfo(64).Bold();
       mdc.SetFont(f);
       mdc.SetTextForeground(dark ? wxColour(240, 240, 240)
                                  : wxColour(80, 80, 80));
@@ -426,7 +463,7 @@ void PosterCards::RenderTile(size_t index) {
   mdc.DrawRectangle(0, titleY, posterW, titleH);
 
   wxString title = wxString::FromUTF8(item.name);
-  mdc.SetFont(wxFontInfo(dip(m_layout.titleFontPt)));
+  mdc.SetFont(wxFontInfo(m_layout.titleFontPt));
 
   wxCoord tw = 0, th = 0;
   mdc.GetTextExtent(title, &tw, &th);
@@ -467,17 +504,33 @@ void PosterCards::RenderTile(size_t index) {
 
     wxCoord rw, rh;
     mdc.GetTextExtent(ratingText, &rw, &rh);
-    const int pad = dip(6);
+    // In scaled DC coordinates are already in DIP; dip() would double-scale.
+    const int pad = 6;
     const int badgeW = rw + 2 * pad;
     const int badgeH = rh + 2 * pad;
     const int badgeX = (posterW - badgeW) / 2;
-    const int badgeY = posterH - badgeH - dip(4);
+    const int badgeY = posterH - badgeH - 4;
 
-    wxColour bg(dark ? wxColour(0, 0, 0, 128)
-                     : wxColour(255, 255, 255, 140));
-    mdc.SetPen(*wxTRANSPARENT_PEN);
-    mdc.SetBrush(wxBrush(bg));
-    mdc.DrawRoundedRectangle(badgeX, badgeY, badgeW, badgeH, 4);
+    // Pre-blend the badge into a small 32bpp bitmap with an alpha mask and
+    // draw via DrawBitmap (AlphaBlend SourceOver) — blends against the poster.
+    // 4.0 is the badge corner radius in DIP (matches original DrawRoundedRect
+    // radius); multiplied by cs for physical pixels. Do NOT use dip(4) here.
+    const unsigned char badgeA = static_cast<unsigned char>(dark ? 128 : 140);
+    const int physBadgeW =
+        std::max(1, static_cast<int>(std::lround(badgeW * cs)));
+    const int physBadgeH =
+        std::max(1, static_cast<int>(std::lround(badgeH * cs)));
+    const int physR = std::max(1, static_cast<int>(std::lround(4.0 * cs)));
+
+    wxImage badgeImg(physBadgeW, physBadgeH);
+    badgeImg.SetRGB(wxRect(0, 0, physBadgeW, physBadgeH),
+                    dark ? 0 : 255, dark ? 0 : 255, dark ? 0 : 255);
+    badgeImg.InitAlpha();
+    BuildRoundedAlphaMask(badgeImg, physR, badgeA);
+
+    wxBitmap badgeBmp(badgeImg);
+    badgeBmp.SetScaleFactor(cs);
+    mdc.DrawBitmap(badgeBmp, badgeX, badgeY, true);
 
     mdc.SetTextForeground(dark ? *wxWHITE : wxColour(0, 0, 0));
     mdc.DrawText(ratingText, badgeX + pad, badgeY + (badgeH - rh) / 2);

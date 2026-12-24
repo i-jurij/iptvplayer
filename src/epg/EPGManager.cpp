@@ -1413,7 +1413,8 @@ void EPGManager::RequestProgramsForChannelAsync(
     cb({});
     return;
   }
-  auto *client = m_playlistManager->GetXtreamClient();
+  // shared_ptr — survives PlaylistManager destruction (UAF fix).
+  auto client = m_playlistManager->GetXtreamClientShared();
   if (!client) {
     cb({});
     return;

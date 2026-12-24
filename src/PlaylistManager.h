@@ -161,8 +161,18 @@ public:
   // в <configDir>/xtream/. Возвращает 0, если файлов нет.
   long long GetTotalXtreamCacheBytes() const;
 
-  // Аксессор для UI/тестов.
+  // Raw-доступ для main-thread синхронных операций и тестов.
+  // НЕ использовать в фоновых потоках — там нужен shared_ptr, чтобы
+  // клиент пережил ~PlaylistManager / пересоздание клиента при
+  // переподключении. Для потоков: GetXtreamClientShared().
   xtream::XtreamApiClient *GetXtreamClient() { return m_xtreamClient.get(); }
+
+  // shared_ptr-копия для передачи в рабочие потоки. Воркер держит
+  // копию до завершения; результат, пришедший после смены плейлиста,
+  // отбрасывается guard-проверками (plUuid, m_pendingSeriesId и т.п.).
+  std::shared_ptr<xtream::XtreamApiClient> GetXtreamClientShared() const {
+    return m_xtreamClient;
+  }
 
   // Только Live: RefreshAllLive + GetAllLiveStreams + GetCategories(live) →
   // channels. Возвращает данные (не мутирует playlist). Вызывается из
