@@ -147,14 +147,6 @@ std::string BuildIconPath(const std::string &playlist,
 
   fs::path base = ToFsPath(IconManager::GetCacheDir()) / "icons" /
                   safePlaylist / "original";
-  std::error_code ec;
-  if (!fs::exists(base)) {
-    if (!fs::create_directories(base, ec)) {
-      wxLogError("IconManager: cannot create directory '%s' (%s)",
-                 base.string(), ec.message());
-    }
-  }
-
   fs::path file = base / (safeChannel + ext);
   return file.string();
 }
@@ -519,4 +511,53 @@ void IconManager::SweepPostersNotInDbAsync(const std::string &playlist,
       return;
     SweepPostersNotInDb(safe, keep, ids);
   });
+}
+
+// ============================================================================
+//  Создание каталогов кэша
+//  EnsurePlaylistDirs — декларативно (структура плейлиста целиком),
+//  EnsureParentDir — страховка записи (родительский каталог файла).
+//  Оба идемпотентны и безопасны при гонке потоков: неудачное создание
+//  каталога не считается ошибкой, если каталог появился из-под соседа.
+//  Кэширования нет (stat-per-call): детерминизм против внешнего
+//  rm -rf важнее микроэкономии на cache-miss.
+// ============================================================================
+
+bool IconManager::EnsureParentDir(const wxString &filePath) {
+  if (filePath.IsEmpty())
+    return true;
+  // wxFileName разбирает оба разделителя ('/' и '\') на любой платформе —
+  // пути из fs::path на Windows приходят с обратными слэшами.
+  const wxString dir = wxFileName(filePath).GetPath();
+  if (dir.IsEmpty())
+    return true;
+  if (wxFileName::DirExists(dir))
+    return true;
+  if (!wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+    if (wxFileName::DirExists(dir))
+      return true; // гонка: сосед создал между проверкой и созданием
+    LOG_ERROR("IconManager::EnsureParentDir: не удалось создать каталог '%s'",
+              dir.utf8_str().data());
+    return false;
+  }
+  return true;
+}
+
+void IconManager::EnsurePlaylistDirs(const std::string &playlist) {
+  const std::string safe =
+      NormalizeFileNameForDisk(playlist.empty() ? "default" : playlist);
+  const wxString plDir =
+      wxString::FromUTF8(GetCacheDir()) + "/icons/" + wxString::FromUTF8(safe);
+  const auto Mk = [&plDir](const wxString &sub) {
+    const wxString dir = plDir + "/" + sub;
+    if (wxFileName::DirExists(dir))
+      return;
+    if (!wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL) &&
+        !wxFileName::DirExists(dir)) {
+      LOG_ERROR("IconManager::EnsurePlaylistDirs: не удалось создать '%s'",
+                dir.utf8_str().data());
+    }
+  };
+  Mk("original");
+  Mk("posters");
 }

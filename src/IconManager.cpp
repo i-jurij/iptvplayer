@@ -337,6 +337,9 @@ void IconManager::EnsureIconAsync(const std::string &playlist,
   // дисковой стадии.
   EnqueueTask(
       [playlist, channel, url, cb, priority]() {
+        // Декларативное создание структуры: icons/<PL>/{original,posters}.
+        // Любой первый запрос — канал или постер — делает её полной.
+        EnsurePlaylistDirs(playlist);
         bool asyncStarted = false;
         const wxImage bmp =
             LoadMasterFromDisk(playlist, channel, url, cb, asyncStarted);
@@ -583,6 +586,12 @@ void IconManager::ProcessDownloadedIconAsync(
         wxString svgPath = basePath + ".svg";
         wxString pngPath = basePath + ".png";
 
+        // Страховка записи: структура уже создана EnsurePlaylistDirs,
+        // но пишем только после подтверждения каталога. Возврат не
+        // проверяем: декодированный образ уже в памяти — важно отдать
+        // его в UI, отказ записи даст retry на следующем показе.
+        EnsureParentDir(webpPath);
+
         // -------------------------
         // 1) SVG
         // -------------------------
@@ -714,10 +723,9 @@ int IconManager::ReadRetryCount(const std::string &pathMarker) {
 
 void IconManager::WriteRetryCount(const std::string &pathMarker, int count) {
   wxFileName fn(wxString::FromUTF8(pathMarker));
-  if (!wxFileName::DirExists(fn.GetPath())) {
-    wxFileName::Mkdir(fn.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
-  }
-  wxFFile f(fn.GetFullPath(), "w");
+  const wxString full = fn.GetFullPath();
+  EnsureParentDir(full); // страховка; SaveErrorMarkerAsync уже проверил
+  wxFFile f(full, "w");
   if (!f.IsOpened())
     return;
 
@@ -800,18 +808,12 @@ void IconManager::SaveErrorMarkerAsync(const std::string &pathWebP,
       return;
     }
 
-    wxString webp = wxString::FromUTF8(pathWebP.c_str());
-    wxString dir = webp.BeforeLast('/');
-    if (!wxFileName::DirExists(dir)) {
-      if (!wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
-        if (!wxFileName::DirExists(dir)) {
-          LOG_ERROR("Не удалось создать каталог '%s'", dir);
-        }
-      }
-    }
-
     std::string basePath =
         pathWebP.substr(0, pathWebP.size() - 5); // remove ".webp"
+    if (!EnsureParentDir(wxString::FromUTF8(basePath + ".marker"))) {
+      SafeCallReady(cb, wxImage());
+      return;
+    }
 
     const uint64_t epoch = MarkerIndexGetEpoch();
 
@@ -886,15 +888,11 @@ void IconManager::SaveNoLogoMarkerAsync(const std::string &pathWebP,
 
   EnqueueTask([pathWebP, cb]() {
     wxString webp = wxString::FromUTF8(pathWebP.c_str());
-    wxString dir = webp.BeforeLast('/');
-    if (!wxFileName::DirExists(dir)) {
-      if (!wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
-        if (!wxFileName::DirExists(dir)) {
-          LOG_ERROR("Не удалось создать каталог '%s'", dir);
-        }
-      }
-    }
     wxString markerPath = webp.BeforeLast('.') + ".marker";
+    if (!EnsureParentDir(markerPath)) {
+      SafeCallReady(cb, wxImage());
+      return;
+    }
     wxFFile f(markerPath, "wb");
     MarkerIndexUpsertIfEpoch(MarkerIndexGetEpoch(),
                              pathWebP.substr(0, pathWebP.size() - 5) +
