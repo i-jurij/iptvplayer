@@ -226,18 +226,20 @@ int WrapTextToSizer(wxStaticText *ctrl, int maxWidth) {
 }
 
 wxBitmap MakePosterFallback(const wxSize &size, const wxString &name) {
+  const UiPalette &pal = GetUiPalette();
+
   wxBitmap bmp(size.x, size.y);
   wxMemoryDC mdc(bmp);
 
   mdc.SetPen(*wxTRANSPARENT_PEN);
-  mdc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+  mdc.SetBrush(wxBrush(pal.cardBg));
   mdc.DrawRectangle(0, 0, size.x, size.y);
 
   const wxString firstChar = name.Left(1).Upper();
   if (!firstChar.IsEmpty()) {
     const int px = std::max(1, size.x / 4);
     mdc.SetFont(wxFontInfo(wxSize(0, px)).Bold());
-    mdc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+    mdc.SetTextForeground(pal.cardFallbackFg);
     wxCoord tw = 0, th = 0;
     mdc.GetTextExtent(firstChar, &tw, &th);
     mdc.DrawText(firstChar, (size.x - tw) / 2, (size.y - th) / 2);

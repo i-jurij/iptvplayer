@@ -3,6 +3,7 @@
 #include "LogoCache.h"
 #include "Profiler.h"
 #include "Utils.h"
+#include "Utils_UI.h"
 #include "VP_SvgIcon.h"
 
 #include <wx/display.h>
@@ -207,6 +208,7 @@ void CardsBase::DrawCardBase(wxDC &dc, size_t index, const wxRect &rect,
   const Channel &ch = m_channels[index];
   const int pad = m_pad;
   const LayoutInfo &L = m_layout;
+  const UiPalette &pal = GetUiPalette();
 
   dc.SetBrush(wxBrush(LogoCache::GetDefaultCardBgColor()));
   dc.SetPen(*wxTRANSPARENT_PEN);
@@ -268,9 +270,7 @@ void CardsBase::DrawCardBase(wxDC &dc, size_t index, const wxRect &rect,
     int tx = logoAreaLeft + (logoAreaW - tw) / 2;
     int ty = rect.y + FromDIP(L.logoDy) + (m_logoH - th) / 2;
 
-    wxColour fg = ShouldUseDarkColors() ? wxColour(240, 240, 240)
-                                        : wxColour(32, 32, 32);
-    dc.SetTextForeground(fg);
+    dc.SetTextForeground(pal.cardFallbackFg);
     dc.SetFont(font);
     dc.DrawText(text, tx, ty);
   }
@@ -293,10 +293,8 @@ void CardsBase::DrawCardBase(wxDC &dc, size_t index, const wxRect &rect,
     const int titleY  = rect.y + FromDIP(L.titleDy);
     const int titleW  = FromDIP(L.cardW);
 
-    wxColour barBg = ShouldUseDarkColors() ? wxColour(40, 43, 45)
-                                           : wxColour(170, 170, 170);
     dc.SetPen(*wxTRANSPARENT_PEN);
-    dc.SetBrush(wxBrush(barBg));
+    dc.SetBrush(wxBrush(pal.titleBarBg));
     dc.DrawRectangle(rect.x, titleY, titleW, titleH);
 
     wxString title = wxString::FromUTF8(ch.getName());
@@ -316,9 +314,7 @@ void CardsBase::DrawCardBase(wxDC &dc, size_t index, const wxRect &rect,
       }
     }
 
-    wxColour fg = ShouldUseDarkColors() ? wxColour(230, 230, 230)
-                                        : wxColour(20, 20, 20);
-    dc.SetTextForeground(fg);
+    dc.SetTextForeground(pal.titleBarFg);
     dc.GetTextExtent(title, &tw, &th);
     int tx = rect.x + (titleW - tw) / 2;
     int ty = titleY + (titleH - th) / 2;
@@ -442,11 +438,13 @@ void CardsBase::OnPaint(wxPaintEvent &) {
     }
   }
 
-  if (m_hoverIndex >= 0) {
-    DrawCardFrame(dc, m_hoverIndex, wxColour(140, 140, 140), 2);
-  }
-
-  if (m_focusIndex >= 0) {
-    DrawCardFrame(dc, m_focusIndex, wxColour(140, 140, 140), 3);
+  {
+    const UiPalette &pal = GetUiPalette();
+    if (m_hoverIndex >= 0) {
+      DrawCardFrame(dc, m_hoverIndex, pal.cardFocusBorder, 2);
+    }
+    if (m_focusIndex >= 0) {
+      DrawCardFrame(dc, m_focusIndex, pal.cardFocusBorder, 3);
+    }
   }
 }

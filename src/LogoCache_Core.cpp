@@ -5,6 +5,7 @@
 #define __LOGOCACHE_CPP__
 #include "LogoCache.h"
 #include "Profiler.h"
+#include "Utils_UI.h"
 #include "VP_SvgIcon.h"
 
 #include <wx/log.h>
@@ -47,10 +48,7 @@ LruCache<std::string, LogoCache::LogoEntry> &LogoCache::Cache() {
 }
 
 wxColour LogoCache::GetDefaultCardBgColor() {
-  if (ShouldUseDarkColors()) {
-    return wxColour(60, 63, 65); // #3C3F41 — мягкий графит
-  }
-  return wxColour(200, 200, 200); // #E6E6E6 — мягкий светло‑серый
+  return GetUiPalette().cardBg;
 }
 
 // --- Keys ---

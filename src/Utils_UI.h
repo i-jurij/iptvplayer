@@ -104,3 +104,25 @@ inline void CallAfterSafeById(int winId, F &&fn) {
   auto wrapper = [fn = std::forward<F>(fn)](wxWindow * /*w*/) mutable { fn(); };
   CallAfterSafeById(winId, std::function<void(wxWindow *)>(std::move(wrapper)));
 }
+
+// ============================================================================
+// Палитра карточек и постеров
+// ============================================================================
+// Единый источник цветов для карточек каналов, постеров VOD/series,
+// rating-бэйджей, fallback-постеров в VodInfo.
+// Эталон — LogoCache::GetDefaultCardBgColor() и CardsBase::DrawCardBase;
+// остальные экраны приводятся к этим значениям.
+struct UiPalette {
+  wxColour cardBg;            // фон карточки/постера (эталон)
+  wxColour cardFallbackFg;    // текст fallback (буква/имя без картинки)
+  wxColour titleBarBg;        // фон title-бара
+  wxColour titleBarFg;        // текст title-бара
+  wxColour ratingBadgeBg;     // фон rating-бэйджа (с alpha)
+  wxColour ratingBadgeFg;     // текст rating-бэйджа
+  wxColour emptyMessageFg;    // текст "Empty category" / "No favorites" / …
+  wxColour cardFocusBorder;   // hover/focus-рамка
+};
+
+// Возвращает ссылку на статическую палитру, выбранную по ShouldUseDarkColors().
+// Вызывать с main-thread (внутри ShouldUseDarkColors на GTK читается GTK API).
+const UiPalette &GetUiPalette();

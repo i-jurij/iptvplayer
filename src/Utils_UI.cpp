@@ -1,5 +1,7 @@
 #include "Utils_UI.h"
 
+#include "Utils_Platform.h"   // ShouldUseDarkColors
+
 #include <wx/dcclient.h>
 #include <wx/msgdlg.h>
 #include <wx/stattext.h>
@@ -200,4 +202,43 @@ CardLayoutInfo ComputeCardLayoutForDisplay(int displayW) {
   L.starDy = (L.favZoneSize - L.starSize) / 2;
 
   return L;
+}
+
+// ============================================================================
+// Палитра карточек и постеров
+// ============================================================================
+namespace {
+
+UiPalette BuildDarkPalette() {
+  UiPalette p;
+  p.cardBg = wxColour(60, 63, 65);
+  p.cardFallbackFg = wxColour(240, 240, 240);
+  p.titleBarBg = wxColour(40, 43, 45);
+  p.titleBarFg = wxColour(230, 230, 230);
+  p.ratingBadgeBg = wxColour(0, 0, 0, 128);
+  p.ratingBadgeFg = wxColour(255, 255, 255);
+  p.emptyMessageFg = wxColour(160, 160, 160);
+  p.cardFocusBorder = wxColour(140, 140, 140);
+  return p;
+}
+
+UiPalette BuildLightPalette() {
+  UiPalette p;
+  p.cardBg = wxColour(200, 200, 200);
+  p.cardFallbackFg = wxColour(32, 32, 32);   // CB-эталон
+  p.titleBarBg = wxColour(170, 170, 170);
+  p.titleBarFg = wxColour(20, 20, 20);
+  p.ratingBadgeBg = wxColour(255, 255, 255, 140);
+  p.ratingBadgeFg = wxColour(0, 0, 0);
+  p.emptyMessageFg = wxColour(120, 120, 120);
+  p.cardFocusBorder = wxColour(140, 140, 140);
+  return p;
+}
+
+} // namespace
+
+const UiPalette &GetUiPalette() {
+  static const UiPalette dark = BuildDarkPalette();
+  static const UiPalette light = BuildLightPalette();
+  return ShouldUseDarkColors() ? dark : light;
 }

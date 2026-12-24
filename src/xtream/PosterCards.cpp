@@ -365,9 +365,8 @@ void PosterCards::RenderTile(size_t index) {
   const int posterH = m_layout.logoH;
   const int titleH = m_layout.titleH;
 
-  const bool dark = ShouldUseDarkColors();
-
-  wxColour posterBg = dark ? wxColour(60, 63, 65) : wxColour(200, 200, 200);
+  const UiPalette &pal = GetUiPalette();
+  const wxColour &posterBg = pal.cardBg;
   mdc.SetPen(*wxTRANSPARENT_PEN);
   mdc.SetBrush(wxBrush(posterBg));
   mdc.DrawRectangle(0, 0, posterW, posterH);
@@ -420,8 +419,7 @@ void PosterCards::RenderTile(size_t index) {
     if (!firstChar.IsEmpty()) {
       wxFont f = wxFontInfo(64).Bold();
       mdc.SetFont(f);
-      mdc.SetTextForeground(dark ? wxColour(240, 240, 240)
-                                 : wxColour(80, 80, 80));
+      mdc.SetTextForeground(pal.cardFallbackFg);
       wxCoord tw = 0, th = 0;
       mdc.GetTextExtent(firstChar, &tw, &th);
       mdc.DrawText(firstChar, (posterW - tw) / 2, (posterH - th) / 2);
@@ -457,9 +455,8 @@ void PosterCards::RenderTile(size_t index) {
   }
 
   const int titleY = posterH;
-  wxColour barBg = dark ? wxColour(40, 43, 45) : wxColour(170, 170, 170);
   mdc.SetPen(*wxTRANSPARENT_PEN);
-  mdc.SetBrush(wxBrush(barBg));
+  mdc.SetBrush(wxBrush(pal.titleBarBg));
   mdc.DrawRectangle(0, titleY, posterW, titleH);
 
   wxString title = wxString::FromUTF8(item.name);
@@ -482,7 +479,7 @@ void PosterCards::RenderTile(size_t index) {
     }
   }
 
-  mdc.SetTextForeground(dark ? wxColour(230, 230, 230) : wxColour(20, 20, 20));
+  mdc.SetTextForeground(pal.titleBarFg);
   mdc.GetTextExtent(title, &tw, &th);
   mdc.DrawText(title, (posterW - tw) / 2, titleY + (titleH - th) / 2);
 
@@ -515,7 +512,8 @@ void PosterCards::RenderTile(size_t index) {
     // draw via DrawBitmap (AlphaBlend SourceOver) — blends against the poster.
     // 4.0 is the badge corner radius in DIP (matches original DrawRoundedRect
     // radius); multiplied by cs for physical pixels. Do NOT use dip(4) here.
-    const unsigned char badgeA = static_cast<unsigned char>(dark ? 128 : 140);
+    const wxColour &badgeBg = pal.ratingBadgeBg;
+    const unsigned char badgeA = badgeBg.Alpha();
     const int physBadgeW =
         std::max(1, static_cast<int>(std::lround(badgeW * cs)));
     const int physBadgeH =
@@ -524,7 +522,7 @@ void PosterCards::RenderTile(size_t index) {
 
     wxImage badgeImg(physBadgeW, physBadgeH);
     badgeImg.SetRGB(wxRect(0, 0, physBadgeW, physBadgeH),
-                    dark ? 0 : 255, dark ? 0 : 255, dark ? 0 : 255);
+                    badgeBg.Red(), badgeBg.Green(), badgeBg.Blue());
     badgeImg.InitAlpha();
     BuildRoundedAlphaMask(badgeImg, physR, badgeA);
 
@@ -532,7 +530,7 @@ void PosterCards::RenderTile(size_t index) {
     badgeBmp.SetScaleFactor(cs);
     mdc.DrawBitmap(badgeBmp, badgeX, badgeY, true);
 
-    mdc.SetTextForeground(dark ? *wxWHITE : wxColour(0, 0, 0));
+    mdc.SetTextForeground(pal.ratingBadgeFg);
     mdc.DrawText(ratingText, badgeX + pad, badgeY + (badgeH - rh) / 2);
   }
 
@@ -652,8 +650,7 @@ void PosterCards::OnPaint(wxPaintEvent &evt) {
   wxFont f = dc.GetFont();
   f.SetPointSize(f.GetPointSize() + 4);
   dc.SetFont(f);
-  dc.SetTextForeground(ShouldUseDarkColors() ? wxColour(160, 160, 160)
-                                             : wxColour(120, 120, 120));
+  dc.SetTextForeground(GetUiPalette().emptyMessageFg);
 
   wxCoord tw = 0, th = 0;
   dc.GetTextExtent(m_emptyMessage, &tw, &th);
