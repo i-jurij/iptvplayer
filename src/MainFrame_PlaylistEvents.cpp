@@ -48,7 +48,10 @@ void MainFrame::BeginPlaylistGauge(int total) {
   if (m_gaugeTop) {
     m_gaugeTop->SetRange(total);
     m_gaugeTop->SetValue(0);
-    m_gaugeTop->Show();
+    // При скрытом UI (fullscreen, автоскрытие) gauge не показываем:
+    // иначе он «протекает» поверх видео
+    if (!m_videoPanel || m_videoPanel->IsControlsVisible())
+      m_gaugeTop->Show();
   }
 }
 

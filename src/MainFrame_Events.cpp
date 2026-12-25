@@ -110,7 +110,13 @@ void MainFrame::OnEpgProgress(const EpgProgressInfo &info) {
                    info.stage != EpgProgressStage::Error);
 
   if (isActive) {
-    if (!m_gaugeTop->IsShown()) {
+    // Gauge — часть chrome. При скрытом UI (fullscreen, автоскрытие)
+    // не показываем: иначе он «протекает» поверх видео и отвлекает.
+    // При показанном UI — обычное поведение.
+    const bool uiVisible =
+        !m_videoPanel || m_videoPanel->IsControlsVisible();
+
+    if (uiVisible && !m_gaugeTop->IsShown()) {
       m_gaugeTop->Show();
       m_gaugeTop->SetMinSize(wxSize(-1, FromDIP(20)));
       if (m_gaugeTop->GetParent()) {

@@ -442,6 +442,14 @@ void VideoPanel::Stop() {
     togglePanel(m_controlsPanel);
     togglePanel(m_progressPanel);
 
+    // Gauge — условный виджет: его видимостью управляет EPG-логика
+    // (OnEpgProgress). При скрытии UI в fullscreen прячем gauge, чтобы
+    // он не «протекал» поверх видео. При показе UI — не трогаем:
+    // gauge вернётся на следующем EPG-тике, если EPG активен.
+    if (!show && m_gaugeTop && m_gaugeTop->IsShown()) {
+      m_gaugeTop->Hide();
+    }
+
     if (m_videoPanel && m_splitter) {
       wxColour bg = (m_isFullscreen && !show)
                         ? *wxBLACK

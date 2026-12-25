@@ -631,6 +631,15 @@ void MainFrame::SaveXtreamContext(int pageIndex) {
 }
 
 void MainFrame::HandleActivePageChanged(int sel) {
+  // При уходе с Video в fullscreen: показать UI и остановить таймер
+  // автоскрытия, иначе через 3 с на не-видео вкладке UI скроется и
+  // переключиться/управлять будет невозможно (движение мыши ловится
+  // только на m_videoArea). Возврат на Video — HandleVideoPageChanged
+  // сам запустит таймер (IsControlsVisible() == true → SetControlsVisible(true, true)).
+  if (sel != m_videoPageIdx && m_videoPanel && m_videoPanel->IsFullscreen()) {
+    m_videoPanel->SetControlsVisible(true, false);
+  }
+
   if (sel == m_videoPageIdx) HandleVideoPageChanged(sel);
   else if (sel == m_channelsPageIdx) HandleChannelPageChanged(sel);
   else if (sel == m_favoritesPageIdx) HandleFavPageChanged(sel);
