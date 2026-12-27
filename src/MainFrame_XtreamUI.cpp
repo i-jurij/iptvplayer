@@ -207,6 +207,13 @@ void MainFrame::EnsureMoviesPanel() {
         if (id > 0)
           OnPlayVod(id, /*fromBeginning=*/false);
       });
+  m_moviesCards->SetTileButtons(_U("Play"), wxString());
+  m_moviesCards->SetTilePrimaryCallback(
+      [this](const std::string &key, size_t /*idx*/) {
+        const int64_t id = ParseVodMediaKey(key);
+        if (id > 0)
+          OnPlayVod(id, /*fromBeginning=*/false);
+      });
   m_moviesCards->SetFavoriteToggleCallback(
       [this](const std::string &mediaKey) {
         const int64_t id = ParseVodMediaKey(mediaKey);

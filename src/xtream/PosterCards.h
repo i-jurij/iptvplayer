@@ -98,6 +98,9 @@ public:
   void SetTilePrimaryCallback(TileActionCallback cb) {
     m_onTilePrimary = std::move(cb);
   }
+  void SetTileSecondaryCallback(TileActionCallback cb) {
+    m_onTileSecondary = std::move(cb);
+  }
 
   // Пересчитать layout при смене display (переопределяем, чтобы не тащить
   // логику LogoCache из базового класса).
@@ -171,6 +174,7 @@ private:
   wxString m_tilePrimaryLabel;
   wxString m_tileSecondaryLabel;
   TileActionCallback m_onTilePrimary;
+  TileActionCallback m_onTileSecondary;
   int m_tileStripH = 0; // DIP; 0 = strip disabled
   std::pair<wxRect, wxRect> TileButtonZonesDip(int cardWidthDip) const;
   std::pair<wxRect, wxRect> TileButtonZones(const wxRect &cardRect) const;
