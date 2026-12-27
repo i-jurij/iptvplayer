@@ -9,6 +9,7 @@
 
 #include <wx/dcbuffer.h>
 #include <wx/dcmemory.h>
+#include <wx/settings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -225,6 +226,14 @@ void PosterCards::RefreshPosterLayout() {
   Refresh();
 }
 
+void PosterCards::SetTileButtons(const wxString &primaryLabel,
+                                 const wxString &secondaryLabel) {
+  m_tilePrimaryLabel = primaryLabel;
+  m_tileSecondaryLabel = secondaryLabel;
+  m_tileStripH = primaryLabel.IsEmpty() ? 0 : kTileStripDip;
+  RefreshPosterLayout();
+}
+
 void PosterCards::UpdateLayout() {
   // Geometry before recalc. Tiles, icons, and in-flight poster keys
   // depend only on cardW/cardH/iconSizeDip/content scale. logoW/logoH
@@ -254,7 +263,7 @@ void PosterCards::UpdateLayout() {
   auto dip = [this](int v) { return wxWindow::FromDIP(v, this); };
 
   m_layout.cardW = L.posterW;
-  m_layout.cardH = L.posterH + L.titleH;
+  m_layout.cardH = L.posterH + L.titleH + m_tileStripH;
   m_layout.pad = 0;
   m_layout.logoGap = 0;
   m_layout.starSize = 0;
@@ -274,7 +283,7 @@ void PosterCards::UpdateLayout() {
   m_layout.titleFontPt = L.titleFontPt;
 
   m_cardW = dip(L.posterW);
-  m_cardH = dip(L.posterH + L.titleH);
+  m_cardH = dip(L.posterH + L.titleH + m_tileStripH);
   m_pad = 0;
   m_logoGap = 0;
   m_starW = 0;
@@ -483,6 +492,43 @@ void PosterCards::RenderTile(size_t index) {
   mdc.GetTextExtent(title, &tw, &th);
   mdc.DrawText(title, (posterW - tw) / 2, titleY + (titleH - th) / 2);
 
+  if (m_tileStripH > 0) {
+    const int stripY = posterH + titleH;
+    mdc.SetPen(*wxTRANSPARENT_PEN);
+    mdc.SetBrush(wxBrush(pal.titleBarBg));
+    mdc.DrawRectangle(0, stripY, posterW, m_tileStripH);
+    const auto zones = TileButtonZonesDip(posterW);
+    auto drawBtn = [&](const wxRect &r, const wxString &label, bool enabled) {
+      if (r.width <= 0)
+        return;
+      mdc.SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_3DSHADOW)));
+      mdc.SetBrush(wxBrush(pal.cardBg));
+      mdc.DrawRoundedRectangle(r.x, r.y, r.width, r.height, 3);
+      mdc.SetFont(wxFontInfo(m_layout.titleFontPt));
+      wxString t = label;
+      wxCoord tw2 = 0, th2 = 0;
+      const int avail = r.width - 8;
+      mdc.GetTextExtent(t, &tw2, &th2);
+      if (tw2 > avail) {
+        const wxString ell = "...";
+        while (!t.IsEmpty()) {
+          t.RemoveLast();
+          mdc.GetTextExtent(t + ell, &tw2, nullptr);
+          if (tw2 <= avail) {
+            t += ell;
+            break;
+          }
+        }
+        mdc.GetTextExtent(t, &tw2, &th2);
+      }
+      mdc.SetTextForeground(
+          enabled ? pal.titleBarFg
+                  : wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+      mdc.DrawText(t, r.x + (r.width - tw2) / 2, r.y + (r.height - th2) / 2);
+    };
+    drawBtn(zones.first, m_tilePrimaryLabel, item.releaseYear >= 0);
+    drawBtn(zones.second, m_tileSecondaryLabel, true);
+  }
   // Rating overlay at bottom of poster, centered.
   // releaseYear < 0 — маркер «нет эпизодов» (сезоны, см. SeriesPanel):
   // рисуем текстовую плашку вместо числа.
@@ -598,6 +644,11 @@ void PosterCards::OnLeftDClick(wxMouseEvent &evt) {
   const wxPoint pos = evt.GetPosition();
   const auto [favZone, watchZone] = IconZones(CardRectForIndex(idx));
   if (favZone.Contains(pos) || watchZone.Contains(pos)) {
+    evt.Skip();
+    return;
+  }
+  bool primaryBtn = false;
+  if (TileStripHit(pos, idx, primaryBtn)) {
     evt.Skip();
     return;
   }
@@ -761,6 +812,50 @@ PosterCards::IconZones(const wxRect &cardRect) const {
   return {toLogical(favDip), toLogical(watchDip)};
 }
 
+std::pair<wxRect, wxRect>
+PosterCards::TileButtonZonesDip(int cardWidthDip) const {
+  if (m_tileStripH <= 0)
+    return {wxRect(), wxRect()};
+  const int top = m_layout.logoH + m_layout.titleH;
+  const int margin = 4, gap = 6, pad = 3;
+  const int h = m_tileStripH - 2 * pad;
+  const int w = m_tileSecondaryLabel.IsEmpty()
+                    ? (cardWidthDip - 2 * margin)
+                    : (cardWidthDip - 2 * margin - gap) / 2;
+  const wxRect primary(margin, top + pad, w, h);
+  if (m_tileSecondaryLabel.IsEmpty())
+    return {primary, wxRect()};
+  return {primary, wxRect(margin + w + gap, top + pad, w, h)};
+}
+
+std::pair<wxRect, wxRect>
+PosterCards::TileButtonZones(const wxRect &cardRect) const {
+  const auto [p, s] = TileButtonZonesDip(m_layout.cardW);
+  auto toLogical = [this, &cardRect](const wxRect &r) {
+    if (r.width <= 0)
+      return wxRect();
+    return wxRect(cardRect.x + FromDIP(r.x), cardRect.y + FromDIP(r.y),
+                  FromDIP(r.width), FromDIP(r.height));
+  };
+  return {toLogical(p), toLogical(s)};
+}
+
+bool PosterCards::TileStripHit(const wxPoint &pos, int idx,
+                               bool &primary) const {
+  if (m_tileStripH <= 0)
+    return false;
+  const auto zones = TileButtonZones(CardRectForIndex(idx));
+  if (zones.first.Contains(pos)) {
+    primary = true;
+    return true;
+  }
+  if (zones.second.width > 0 && zones.second.Contains(pos)) {
+    primary = false;
+    return true;
+  }
+  return false;
+}
+
 void PosterCards::OnMouseDown(wxMouseEvent &evt) {
   bool fav = false;
   const int idx = HitTestIndex(evt.GetPosition(), fav, nullptr);
@@ -783,6 +878,16 @@ void PosterCards::OnMouseDown(wxMouseEvent &evt) {
   if (watchZone.Contains(pos)) {
     if (m_onWatchlistToggle)
       m_onWatchlistToggle(item.mediaKey);
+    return;
+  }
+  bool primaryBtn = false;
+  if (TileStripHit(pos, idx, primaryBtn)) {
+    if (primaryBtn) {
+      if (item.releaseYear >= 0 && m_onTilePrimary)
+        m_onTilePrimary(item.mediaKey, static_cast<size_t>(idx));
+    } else if (m_onPosterSelect) {
+      m_onPosterSelect(item.mediaKey, static_cast<size_t>(idx));
+    }
     return;
   }
 

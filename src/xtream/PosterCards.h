@@ -88,6 +88,17 @@ public:
     m_onWatchlistToggle = std::move(cb);
   }
 
+  // Opt-in action strip under the tile title (Seasons only).
+  // Call before the first SetItems(): tile height is baked into layout/cache.
+  // Empty primaryLabel disables the strip; Movies/Series remain unchanged.
+  void SetTileButtons(const wxString &primaryLabel,
+                      const wxString &secondaryLabel);
+  using TileActionCallback =
+      std::function<void(const std::string &mediaKey, size_t index)>;
+  void SetTilePrimaryCallback(TileActionCallback cb) {
+    m_onTilePrimary = std::move(cb);
+  }
+
   // Пересчитать layout при смене display (переопределяем, чтобы не тащить
   // логику LogoCache из базового класса).
   void RefreshPosterLayout();
@@ -156,6 +167,14 @@ private:
   // `cardRect` (обычно — из CardRectForIndex). Внутри — IconZonesDip +
   // FromDIP на каждую координату.
   std::pair<wxRect, wxRect> IconZones(const wxRect &cardRect) const;
+  static constexpr int kTileStripDip = 34;
+  wxString m_tilePrimaryLabel;
+  wxString m_tileSecondaryLabel;
+  TileActionCallback m_onTilePrimary;
+  int m_tileStripH = 0; // DIP; 0 = strip disabled
+  std::pair<wxRect, wxRect> TileButtonZonesDip(int cardWidthDip) const;
+  std::pair<wxRect, wxRect> TileButtonZones(const wxRect &cardRect) const;
+  bool TileStripHit(const wxPoint &pos, int idx, bool &primary) const;
   wxBitmap m_favFilled;
   wxBitmap m_watchFilled;
   double m_iconsScale = 0.0;

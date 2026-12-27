@@ -16,6 +16,8 @@
 
 #include <wx/button.h>
 #include <wx/bmpbuttn.h>
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -42,6 +44,43 @@ int64_t ParseSeriesMediaKey(const std::string &key) {
   } catch (...) {
     return 0;
   }
+}
+
+int ParseReleaseYear(const std::string &releaseDate) {
+  if (releaseDate.size() < 4)
+    return 0;
+  try {
+    const int year = std::stoi(releaseDate.substr(0, 4));
+    return year > 0 ? year : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// "season:<seriesId>:<num>" or legacy "season:<num>".
+// outSeriesId = 0 for the legacy form. Returns false on parse error.
+bool ParseSeasonMediaKey(const std::string &key, int64_t &outSeriesId,
+                         int &outSeasonNumber) {
+  outSeriesId = 0;
+  outSeasonNumber = 0;
+  if (key.size() <= 7 || key.compare(0, 7, "season:") != 0)
+    return false;
+  const size_t lastColon = key.rfind(':');
+  if (lastColon == std::string::npos || lastColon + 1 >= key.size())
+    return false;
+  try {
+    outSeasonNumber = std::stoi(key.substr(lastColon + 1));
+  } catch (...) {
+    return false;
+  }
+  if (lastColon > 6) {
+    try {
+      outSeriesId = std::stoll(key.substr(7, lastColon - 7));
+    } catch (...) {
+      outSeriesId = 0;
+    }
+  }
+  return true;
 }
 
 std::unordered_set<std::string>
@@ -75,6 +114,17 @@ wxString FormatEpisodeDate(int64_t addedUtc) {
     return wxString();
   return wxString::FromUTF8(
       FormatLocalTime(static_cast<time_t>(addedUtc), "%Y-%m-%d"));
+}
+
+wxString FormatSecondsShort(double seconds) {
+  if (seconds < 0.0)
+    seconds = 0.0;
+  const int total = static_cast<int>(seconds);
+  const int h = total / 3600;
+  const int m = (total % 3600) / 60;
+  const int s = total % 60;
+  return h > 0 ? wxString::Format("%d:%02d:%02d", h, m, s)
+               : wxString::Format("%02d:%02d", m, s);
 }
 
 } // namespace
@@ -386,6 +436,13 @@ void SeriesPanel::BuildSeasonsPage() {
   sizer->Add(header, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(8));
 
   m_seasonsCards = new PosterCards(m_seasonsPage);
+  m_seasonsCards->SetTileButtons(_U("Play"), _U("Episodes"));
+  m_seasonsCards->SetTilePrimaryCallback(
+      [this](const std::string &key, size_t) { OnSeasonPlayFromTile(key); });
+  m_seasonsCards->SetContextCallback(
+      [this](const std::string &key, const wxPoint &p) {
+        OnSeasonContextMenu(key, p);
+      });
   m_seasonsCards->SetSelectCallback([this](const std::string &key, size_t idx) {
     OnSeasonSelected(key, idx);
   });
@@ -439,7 +496,15 @@ void SeriesPanel::BuildEpisodesPage() {
   titleSizer->Add(m_episodesHeaderName, 0, wxALIGN_CENTER_VERTICAL | wxLEFT,
                   FromDIP(8));
   titleSizer->AddStretchSpacer(1);
-
+  m_episodesResumeHint = new wxStaticText(m_episodesPage, wxID_ANY, "");
+  {
+    wxFont f = m_episodesResumeHint->GetFont();
+    f.SetPointSize(f.GetPointSize() - 1);
+    m_episodesResumeHint->SetFont(f);
+  }
+  m_episodesResumeHint->Hide();
+  titleSizer->Add(m_episodesResumeHint, 0,
+                  wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
   const int headerH =
       m_mainFrame ? m_mainFrame->GetHeaderRowHeight() : FromDIP(28);
   titleSizer->SetMinSize(wxSize(-1, headerH));
@@ -489,7 +554,9 @@ void SeriesPanel::BuildEpisodesPage() {
                                    FromDIP(120), wxALIGN_LEFT);
 
   m_episodesList->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED,
-                       &SeriesPanel::OnEpisodeActivated, this);
+                        &SeriesPanel::OnEpisodeActivated, this);
+  m_episodesList->Bind(wxEVT_DATAVIEW_ITEM_CONTEXT_MENU,
+                        &SeriesPanel::OnEpisodeContextMenu, this);
 
   sizer->Add(m_episodesList, 1, wxEXPAND | wxALL, FromDIP(4));
 
@@ -553,6 +620,8 @@ void SeriesPanel::OnActivated() {
 
   if (!pl || !pl->isXtream() || !pl->hasSeries())
     return;
+  if (m_book && m_book->GetSelection() == static_cast<int>(Level::Episodes))
+    UpdateEpisodeResumeHint();
 
   if (!m_activatedOnce) {
     m_activatedOnce = true;
@@ -705,6 +774,7 @@ void SeriesPanel::Reset() {
   m_currentSeriesName.clear();
   m_currentSeasonNumber = 0;
   m_pendingSeriesId = 0;
+  SetSeasonsBackEnabled(true);
   m_currentSeasons.clear();
   m_currentEpisodes.clear();
   m_navStack.clear();
@@ -732,6 +802,10 @@ void SeriesPanel::Reset() {
     m_seasonsHeaderName->SetLabel("");
   if (m_episodesHeaderName)
     m_episodesHeaderName->SetLabel("");
+  if (m_episodesResumeHint) {
+    m_episodesResumeHint->SetLabel("");
+    m_episodesResumeHint->Hide();
+  }
   if (m_cards)
     m_cards->SetTotalCount(0);
   if (m_activity) {
@@ -754,8 +828,7 @@ void SeriesPanel::GoToLevel(Level level) {
   m_level = level;
   if (m_book)
     m_book->ChangeSelection(static_cast<int>(level));
-  if (m_seasonsBackBtn)
-    m_seasonsBackBtn->Enable(m_pendingSeriesId == 0);
+  SetSeasonsBackEnabled(m_pendingSeriesId == 0);
 }
 
 bool SeriesPanel::GoBack() { return PopAndRestore(); }
@@ -883,7 +956,7 @@ void SeriesPanel::SetBusy(bool busy) {
     m_refreshBtn->Enable(!busy);
   if (m_categoryChoice)
     m_categoryChoice->Enable(!busy && m_level == Level::SeriesList &&
-                             m_searchQuery.empty());
+                              m_searchQuery.empty());
   if (m_search)
     m_search->Enable(!busy);
   if (m_sortChoice)
@@ -894,6 +967,13 @@ void SeriesPanel::SetBusy(bool busy) {
     m_modeFavBtn->Enable(true);
     m_modeWatchBtn->Enable(true);
   }
+}
+
+void SeriesPanel::SetSeasonsBackEnabled(bool enabled) {
+  if (m_seasonsBackBtn)
+    m_seasonsBackBtn->Enable(enabled);
+  if (m_seasonsBackBmpBtn)
+    m_seasonsBackBmpBtn->Enable(enabled);
 }
 
 void SeriesPanel::PopulateCategories() {
@@ -974,8 +1054,7 @@ void SeriesPanel::LoadSeriesPage(bool reset) {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
-    if (s.releaseDate.size() >= 4)
-      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
+    item.releaseYear = ParseReleaseYear(s.releaseDate);
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1055,8 +1134,7 @@ void SeriesPanel::LoadRecentlyAdded() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
-    if (s.releaseDate.size() >= 4)
-      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
+    item.releaseYear = ParseReleaseYear(s.releaseDate);
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1120,8 +1198,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
       m_seasonsActivity->Stop();
       m_seasonsActivity->Hide();
     }
-    if (m_seasonsBackBtn)
-      m_seasonsBackBtn->Enable(true);
+    SetSeasonsBackEnabled(true);
   }
   m_currentSeriesId = seriesId;
   m_currentSeriesName = seriesName;
@@ -1152,6 +1229,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
     PopulateSeasonsCards();
     RebuildBreadcrumbs();
     GoToLevel(Level::Seasons);
+    FocusFirstOnDrill(Level::Seasons);
     return;
   }
 
@@ -1166,8 +1244,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
     m_seasonsActivity->Show();
     m_seasonsActivity->Start();
   }
-  if (m_seasonsBackBtn)
-    m_seasonsBackBtn->Disable();
+  SetSeasonsBackEnabled(false);
 
   const Playlist plCopy = *pl;
   wxWeakRef<SeriesPanel> weakThis(this);
@@ -1187,8 +1264,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
             s->m_seasonsActivity->Stop();
             s->m_seasonsActivity->Hide();
           }
-          if (s->m_seasonsBackBtn)
-            s->m_seasonsBackBtn->Enable(true);
+          s->SetSeasonsBackEnabled(true);
         }
         return;
       }
@@ -1197,8 +1273,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
         s->m_seasonsActivity->Stop();
         s->m_seasonsActivity->Hide();
       }
-      if (s->m_seasonsBackBtn)
-        s->m_seasonsBackBtn->Enable(true);
+      s->SetSeasonsBackEnabled(true);
       if (!ok) {
         LOG_WARN("SeriesPanel: FetchSeriesInfo failed for %lld",
                  static_cast<long long>(seriesId));
@@ -1212,6 +1287,7 @@ void SeriesPanel::DrillIntoSeries(int64_t seriesId,
       s->PopulateSeasonsCards();
       s->RebuildBreadcrumbs();
       s->GoToLevel(Level::Seasons);
+      s->FocusFirstOnDrill(Level::Seasons);
     });
   }).detach();
 }
@@ -1244,9 +1320,10 @@ void SeriesPanel::PopulateSeasonsCards() {
     if (!s.name.empty())
       item.name = s.name;
     else if (s.seasonNumber == 0)
-      item.name = "Specials";
+      item.name = std::string(_U("Specials").utf8_str().data());
     else
-      item.name = "Season " + std::to_string(s.seasonNumber);
+      item.name = std::string(
+          wxString::Format(_U("Season %d"), s.seasonNumber).utf8_str().data());
     item.posterUrl = !s.coverUrl.empty() ? s.coverUrl : seriesCover;
 
     // Сезон без эпизодов в кэше: панель отдала метаданные сезонов (постеры,
@@ -1272,26 +1349,126 @@ void SeriesPanel::PopulateSeasonsCards() {
 }
 
 void SeriesPanel::OnSeasonSelected(const std::string &mediaKey,
-                                   size_t /*index*/) {
-  if (mediaKey.size() <= 7 || mediaKey.compare(0, 7, "season:") != 0)
-    return;
-  // Support both old "season:<num>" and new "season:<sid>:<num>".
-  // rfind(':') returns last ':': position 6 for old, position N for new.
-  const size_t lastColon = mediaKey.rfind(':');
-  if (lastColon == std::string::npos)
-    return;
+                                    size_t /*index*/) {
+  int64_t keySeriesId = 0;
   int seasonNumber = 0;
-  try {
-    seasonNumber = std::stoi(mediaKey.substr(lastColon + 1));
-  } catch (...) {
+  if (!ParseSeasonMediaKey(mediaKey, keySeriesId, seasonNumber))
     return;
-  }
-
   PushCurrentState();
   m_currentSeasonNumber = seasonNumber;
   PopulateEpisodesList(seasonNumber);
   RebuildBreadcrumbs();
   GoToLevel(Level::Episodes);
+  FocusFirstOnDrill(Level::Episodes);
+}
+
+void SeriesPanel::OnSeasonPlayFromTile(const std::string &mediaKey) {
+  int64_t keySeriesId = 0;
+  int seasonNumber = 0;
+  if (!ParseSeasonMediaKey(mediaKey, keySeriesId, seasonNumber))
+    return;
+  const int64_t seriesId = m_currentSeriesId;
+  auto *db = GetDb();
+  if (seriesId <= 0 || !db)
+    return;
+  const auto episodes = db->GetEpisodes(seriesId, seasonNumber);
+  if (episodes.empty()) {
+    if (m_mainFrame && !m_mainFrame->IsBeingDeleted())
+      m_mainFrame->SetStatusText(_U("No episodes available."), 0);
+    return;
+  }
+  int rSeason = 1, rEpisode = 1;
+  const auto pos = db->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+  const bool resumeHere =
+      pos.hasPosition() && !pos.finished && rSeason == seasonNumber;
+  OnSeriesPlayEpisode(seriesId, seasonNumber,
+                      resumeHere ? rEpisode : episodes.front().episodeNum,
+                      /*fromBeginning=*/false);
+}
+
+void SeriesPanel::OnSeasonContextMenu(const std::string &mediaKey,
+                                      const wxPoint &screenPos) {
+  int64_t keySeriesId = 0;
+  int seasonNumber = 0;
+  if (!ParseSeasonMediaKey(mediaKey, keySeriesId, seasonNumber))
+    return;
+  const int64_t seriesId = m_currentSeriesId;
+  auto *db = GetDb();
+  if (seriesId <= 0 || !db)
+    return;
+  const auto episodes = db->GetEpisodes(seriesId, seasonNumber);
+  const bool hasEpisodes = !episodes.empty();
+  const int firstEpNum = hasEpisodes ? episodes.front().episodeNum : 0;
+
+  int rSeason = 1, rEpisode = 1;
+  const auto pos = db->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+  const bool resumeHere =
+      pos.hasPosition() && !pos.finished && rSeason == seasonNumber;
+
+  const std::string listKey = "series:" + std::to_string(seriesId);
+  const bool isFav =
+      db->IsInList(listKey, xtream::XtreamDatabase::ListType::Favorites);
+  const bool isWatch =
+      db->IsInList(listKey, xtream::XtreamDatabase::ListType::Watchlist);
+
+  wxMenu menu;
+  const int idPlay = wxNewId();
+  const int idFromStart = wxNewId();
+  const int idEpisodes = wxNewId();
+  const int idFav = wxNewId();
+  const int idWatch = wxNewId();
+
+  menu.Append(idPlay,
+              resumeHere
+                  ? wxString::Format(_U("Continue season %d, episode %d"),
+                                     rSeason, rEpisode)
+                  : wxString::Format(_U("Play season %d"), seasonNumber));
+  menu.Append(idFromStart, _U("Play season from beginning"));
+  menu.AppendSeparator();
+  menu.Append(idEpisodes, _U("Episodes"));
+  menu.AppendSeparator();
+  menu.Append(idFav,
+              isFav ? _U("Remove from favorites") : _U("Add to favorites"));
+  menu.Append(idWatch,
+              isWatch ? _U("Remove from watchlist") : _U("Add to watchlist"));
+  menu.Enable(idPlay, hasEpisodes);
+  menu.Enable(idFromStart, hasEpisodes);
+
+  menu.Bind(
+      wxEVT_MENU,
+      [this, seriesId, seasonNumber, resumeHere, rEpisode, firstEpNum,
+       hasEpisodes](wxCommandEvent &) {
+        if (!hasEpisodes)
+          return;
+        OnSeriesPlayEpisode(seriesId, seasonNumber,
+                            resumeHere ? rEpisode : firstEpNum, false);
+      },
+      idPlay);
+  menu.Bind(
+      wxEVT_MENU,
+      [this, seriesId, seasonNumber, firstEpNum, hasEpisodes](wxCommandEvent &) {
+        if (!hasEpisodes)
+          return;
+        OnSeriesPlayEpisode(seriesId, seasonNumber, firstEpNum, true);
+      },
+      idFromStart);
+  menu.Bind(wxEVT_MENU,
+            [this, mediaKey](wxCommandEvent &) { OnSeasonSelected(mediaKey, 0); },
+            idEpisodes);
+  menu.Bind(wxEVT_MENU,
+            [this, seriesId](wxCommandEvent &) {
+              ToggleSeriesInList(seriesId, true);
+              PopulateSeasonsCards();
+            },
+            idFav);
+  menu.Bind(wxEVT_MENU,
+            [this, seriesId](wxCommandEvent &) {
+              ToggleSeriesInList(seriesId, false);
+              PopulateSeasonsCards();
+            },
+            idWatch);
+
+  PopupMenu(&menu, ScreenToClient(screenPos));
 }
 
 void SeriesPanel::PopulateEpisodesList(int seasonNumber) {
@@ -1327,6 +1504,49 @@ void SeriesPanel::PopulateEpisodesList(int seasonNumber) {
   }
 
   m_episodesPage->Layout();
+  UpdateEpisodeResumeHint();
+}
+
+void SeriesPanel::UpdateEpisodeResumeHint() {
+  if (!m_episodesResumeHint)
+    return;
+  wxString text;
+  auto *db = GetDb();
+  if (db && m_currentSeriesId > 0) {
+    int rSeason = 1, rEpisode = 1;
+    const auto pos =
+        db->GetSeriesResumePoint(m_currentSeriesId, &rSeason, &rEpisode);
+    if (pos.hasPosition() && !pos.finished &&
+        rSeason == m_currentSeasonNumber && rEpisode > 0) {
+      for (const auto &e : m_currentEpisodes) {
+        if (e.episodeNum == rEpisode) {
+          text = wxString::Format(_U("Current episode %d"), rEpisode);
+          break;
+        }
+      }
+    }
+  }
+  m_episodesResumeHint->SetLabel(text);
+  m_episodesResumeHint->Show(!text.IsEmpty());
+  if (m_episodesPage)
+    m_episodesPage->Layout();
+}
+
+void SeriesPanel::FocusFirstOnDrill(Level level) {
+  CallAfter([weak = wxWeakRef<SeriesPanel>(this), level]() {
+    auto *s = weak.get();
+    if (!s || s->IsBeingDeleted() || s->m_level != level)
+      return;
+    if (level == Level::Seasons) {
+      if (s->m_seasonsCards)
+        s->m_seasonsCards->FocusFirst();
+    } else if (level == Level::Episodes) {
+      if (s->m_episodesList && s->m_episodesList->GetItemCount() > 0) {
+        s->m_episodesList->SelectRow(0);
+        s->m_episodesList->SetFocus();
+      }
+    }
+  });
 }
 
 void SeriesPanel::OnEpisodeActivated(wxDataViewEvent &evt) {
@@ -1340,6 +1560,61 @@ void SeriesPanel::OnEpisodeActivated(wxDataViewEvent &evt) {
     return;
 
   PlayEpisode(m_currentEpisodes[idx]);
+}
+
+void SeriesPanel::OnEpisodeContextMenu(wxDataViewEvent &evt) {
+  if (!m_episodesList)
+    return;
+  wxDataViewItem item = evt.GetItem();
+  if (!item.IsOk())
+    return;
+  const size_t idx = static_cast<size_t>(m_episodesList->GetItemData(item));
+  if (idx >= m_currentEpisodes.size())
+    return;
+  const xtream::XtreamDatabase::Episode ep = m_currentEpisodes[idx];
+
+  double resumePos = 0.0;
+  if (auto *db = GetDb()) {
+    const auto saved = db->GetPlaybackPosition("episode:" + ep.id);
+    if (saved.hasPosition() && !saved.finished && saved.position >= 10.0)
+      resumePos = saved.position;
+  }
+
+  wxMenu menu;
+  const int idPlay = wxNewId();
+  const int idFromStart = wxNewId();
+  const int idCopy = wxNewId();
+  menu.Append(idPlay, resumePos > 0.0
+                          ? wxString::Format(_U("Continue from %s"),
+                                             FormatSecondsShort(resumePos))
+                          : _U("Play"));
+  menu.Append(idFromStart, _U("Play from beginning"));
+  menu.AppendSeparator();
+  menu.Append(idCopy, _U("Copy URL"));
+
+  menu.Bind(wxEVT_MENU, [this, ep](wxCommandEvent &) { PlayEpisode(ep, false); },
+            idPlay);
+  menu.Bind(wxEVT_MENU, [this, ep](wxCommandEvent &) { PlayEpisode(ep, true); },
+            idFromStart);
+  menu.Bind(wxEVT_MENU,
+            [this, ep](wxCommandEvent &) {
+              Playlist *pl = GetCurrentPlaylist();
+              auto *client = GetClient();
+              if (!pl || !client)
+                return;
+              const std::string url =
+                  client->BuildSeriesEpisodeUrl(*pl, ep.id, ep.containerExt);
+              if (url.empty())
+                return;
+              if (wxTheClipboard->Open()) {
+                wxTheClipboard->SetData(
+                    new wxTextDataObject(wxString::FromUTF8(url)));
+                wxTheClipboard->Close();
+              }
+            },
+            idCopy);
+
+  m_episodesList->PopupMenu(&menu);
 }
 
 void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
@@ -1391,7 +1666,9 @@ void SeriesPanel::PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
 
   Channel ch;
   ch.setName(episode.title.empty()
-                 ? ("Episode " + std::to_string(episode.episodeNum))
+                 ? std::string(wxString::Format(_U("Episode %d"),
+                                                episode.episodeNum)
+                                   .utf8_str().data())
                  : episode.title);
   ch.setUrl(url);
   ch.setPlaylistName(pl->getTitle());
@@ -1646,8 +1923,7 @@ void SeriesPanel::LoadSeriesFavorites() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
-    if (s.releaseDate.size() >= 4)
-      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
+    item.releaseYear = ParseReleaseYear(s.releaseDate);
     item.added = s.lastModified;
     item.isFavorite = true;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -1687,8 +1963,7 @@ void SeriesPanel::LoadSeriesWatchlist() {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
-    if (s.releaseDate.size() >= 4)
-      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
+    item.releaseYear = ParseReleaseYear(s.releaseDate);
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = true;
@@ -1743,48 +2018,67 @@ void SeriesPanel::OnSeriesShowContextMenu(const std::string &mediaKey,
   const int64_t seriesId = ParseSeriesMediaKey(mediaKey);
   if (seriesId <= 0)
     return;
-
   auto *db = GetDb();
   if (!db)
     return;
-
   const bool isFav =
       db->IsInList(mediaKey, xtream::XtreamDatabase::ListType::Favorites);
   const bool isWatch =
       db->IsInList(mediaKey, xtream::XtreamDatabase::ListType::Watchlist);
 
-  wxMenu menu;
-  int idOpen = wxNewId();
-  int idFav = wxNewId();
-  int idWatch = wxNewId();
+  int rSeason = 1, rEpisode = 1;
+  const auto pos = db->GetSeriesResumePoint(seriesId, &rSeason, &rEpisode);
+  const bool hasResume = pos.hasPosition() && !pos.finished;
 
-  menu.Append(idOpen, _U("Open"));
+  wxMenu menu;
+  const int idPlay = wxNewId();
+  const int idFromStart = wxNewId();
+  const int idSeasons = wxNewId();
+  const int idFav = wxNewId();
+  const int idWatch = wxNewId();
+
+  menu.Append(idPlay,
+              hasResume
+                  ? wxString::Format(_U("Continue season %d, episode %d"),
+                                     rSeason, rEpisode)
+                  : _U("Play"));
+  if (hasResume)
+    menu.Append(idFromStart, _U("Play from beginning"));
+  menu.AppendSeparator();
+  menu.Append(idSeasons, _U("Seasons"));
   menu.AppendSeparator();
   menu.Append(idFav,
               isFav ? _U("Remove from favorites") : _U("Add to favorites"));
   menu.Append(idWatch,
               isWatch ? _U("Remove from watchlist") : _U("Add to watchlist"));
 
-  menu.Bind(
-      wxEVT_MENU,
-      [this, mediaKey](wxCommandEvent &) { OnSeriesSelected(mediaKey, 0); },
-      idOpen);
-
-  menu.Bind(
-      wxEVT_MENU,
-      [this, seriesId](wxCommandEvent &) {
-        ToggleSeriesInList(seriesId, /*favorites=*/true);
-        ReloadSeriesView();
-      },
-      idFav);
-
-  menu.Bind(
-      wxEVT_MENU,
-      [this, seriesId](wxCommandEvent &) {
-        ToggleSeriesInList(seriesId, /*favorites=*/false);
-        ReloadSeriesView();
-      },
-      idWatch);
+  menu.Bind(wxEVT_MENU,
+            [this, seriesId, rSeason, rEpisode](wxCommandEvent &) {
+              OnSeriesPlayEpisode(seriesId, rSeason, rEpisode, false);
+            },
+            idPlay);
+  if (hasResume) {
+    menu.Bind(wxEVT_MENU,
+              [this, seriesId, rSeason, rEpisode](wxCommandEvent &) {
+                OnSeriesPlayEpisode(seriesId, rSeason, rEpisode, true);
+              },
+              idFromStart);
+  }
+  menu.Bind(wxEVT_MENU,
+            [this, mediaKey](wxCommandEvent &) { OnSeriesSelected(mediaKey, 0); },
+            idSeasons);
+  menu.Bind(wxEVT_MENU,
+            [this, seriesId](wxCommandEvent &) {
+              ToggleSeriesInList(seriesId, /*favorites=*/true);
+              ReloadSeriesView();
+            },
+            idFav);
+  menu.Bind(wxEVT_MENU,
+            [this, seriesId](wxCommandEvent &) {
+              ToggleSeriesInList(seriesId, /*favorites=*/false);
+              ReloadSeriesView();
+            },
+            idWatch);
 
   PopupMenu(&menu, ScreenToClient(screenPos));
 }
@@ -1854,8 +2148,7 @@ void SeriesPanel::ApplySearch(const std::string &queryLower) {
     item.name = s.name;
     item.posterUrl = s.coverUrl;
     item.rating = s.rating;
-    if (s.releaseDate.size() >= 4)
-      item.releaseYear = std::stoi(s.releaseDate.substr(0, 4));
+    item.releaseYear = ParseReleaseYear(s.releaseDate);
     item.added = s.lastModified;
     item.isFavorite = favSet.count(item.mediaKey) > 0;
     item.isWatchlist = watchSet.count(item.mediaKey) > 0;
@@ -2451,7 +2744,8 @@ void SeriesPanel::OnPlayTrailer(const std::string &url,
     return;
 
   Channel ch;
-  ch.setName(title.empty() ? "Trailer" : title);
+  ch.setName(title.empty() ? std::string(_U("Trailer").utf8_str().data())
+                           : title);
   ch.setUrl(url);
   Playlist *pl = GetCurrentPlaylist();
   if (pl)

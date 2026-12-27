@@ -124,7 +124,11 @@ private:
   void OnRefreshCatalog(wxCommandEvent &event);
   void OnSeriesSelected(const std::string &mediaKey, size_t index);
   void OnSeasonSelected(const std::string &mediaKey, size_t index);
+  void OnSeasonPlayFromTile(const std::string &mediaKey);
+  void OnSeasonContextMenu(const std::string &mediaKey,
+                           const wxPoint &screenPos);
   void OnEpisodeActivated(wxDataViewEvent &event);
+  void OnEpisodeContextMenu(wxDataViewEvent &event);
   void OnPlaybackEnded();
   void PlayNextEpisode();
    void OnBackClicked(wxCommandEvent &event);
@@ -147,6 +151,8 @@ private:
                          const std::string &plUuid);
   void PopulateSeasonsCards();
   void PopulateEpisodesList(int seasonNumber);
+  void UpdateEpisodeResumeHint();
+  void FocusFirstOnDrill(Level level);
    void PlayEpisode(const xtream::XtreamDatabase::Episode &episode,
                     bool fromBeginning = false);
 
@@ -161,6 +167,7 @@ private:
   void AddBreadcrumbSeparator(wxBoxSizer *sizer, wxWindow *parent);
   void OnEscapeKey(wxKeyEvent &evt);
   void SetBusy(bool busy);
+  void SetSeasonsBackEnabled(bool enabled);
   void UpdateInfoLabel();
 
   Playlist *GetCurrentPlaylist() const;
@@ -247,6 +254,7 @@ private:
   wxBitmapButton *m_episodesBackBmpBtn = nullptr;
   wxStaticText *m_episodesHeader = nullptr;
   wxStaticText *m_episodesHeaderName = nullptr;
+  wxStaticText *m_episodesResumeHint = nullptr;
   wxBoxSizer *m_episodesBreadcrumbSizer = nullptr;
   wxDataViewListCtrl *m_episodesList = nullptr;
 
