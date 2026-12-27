@@ -885,8 +885,6 @@ void PosterCards::OnMouseDown(wxMouseEvent &evt) {
     if (primaryBtn) {
       if (item.releaseYear >= 0 && m_onTilePrimary)
         m_onTilePrimary(item.mediaKey, static_cast<size_t>(idx));
-    } else if (m_onTileSecondary) {
-      m_onTileSecondary(item.mediaKey, static_cast<size_t>(idx));
     } else if (m_onPosterSelect) {
       m_onPosterSelect(item.mediaKey, static_cast<size_t>(idx));
     }

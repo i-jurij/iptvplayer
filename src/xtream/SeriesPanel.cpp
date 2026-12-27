@@ -288,11 +288,6 @@ void SeriesPanel::BuildSeriesListPage() {
   m_cards->SetActivateCallback([this](const std::string &key, size_t idx) {
     OnSeriesPlay(key, idx);
   });
-  m_cards->SetTileButtons(_U("Play"), _U("Seasons"));
-  m_cards->SetTilePrimaryCallback(
-      [this](const std::string &key, size_t idx) { OnSeriesPlay(key, idx); });
-  m_cards->SetTileSecondaryCallback(
-      [this](const std::string &key, size_t idx) { OnSeriesSelected(key, idx); });
 
   m_cards->SetFavoriteToggleCallback([this](const std::string &mediaKey) {
     const int64_t id = ParseSeriesMediaKey(mediaKey);
