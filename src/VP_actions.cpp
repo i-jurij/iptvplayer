@@ -263,18 +263,16 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   m_retryMax = 0;
   m_errorMessage.clear();
 
-  // Q4: isLive вычисляется ПОСЛЕ SetCurrentMediaKey-блока — не менять
-  // порядок. Хрупкость осознана; этап 5 может заменить на явный признак
-  // (например, mediaType канала), не полагаясь на m_currentMediaKey.
-  // GAP-fix: политика retry для live/VOD (дефолты через getInt; ключи
-  // допишет этап 2, до тех пор getInt возвращает default)
+  // Политика retry для live/VOD; канонические ключи playback_*.
+  // isLive вычисляется строго после SetCurrentMediaKey-блока — не менять
+  // порядок; этап 5 может заменить на явный признак канала.
   {
     const bool isLive = m_currentMediaKey.empty();
     ConfigManager *cfg = GetConfig();
-    const int liveTo  = cfg ? cfg->getInt("net_timeout_live_sec", 8)  : 8;
-    const int vodTo   = cfg ? cfg->getInt("net_timeout_vod_sec", 15) : 15;
-    const int liveRet = cfg ? cfg->getInt("retry_max_live", 4) : 4;
-    const int vodRet  = cfg ? cfg->getInt("retry_max_vod", 2) : 2;
+    const int liveTo  = cfg ? cfg->getInt("playback_net_timeout_live_sec", 8)  : 8;
+    const int vodTo   = cfg ? cfg->getInt("playback_net_timeout_vod_sec", 15) : 15;
+    const int liveRet = cfg ? cfg->getInt("playback_retry_max_live", 3) : 3;
+    const int vodRet  = cfg ? cfg->getInt("playback_retry_max_vod", 2) : 2;
     const int eofSlack = cfg ? cfg->getInt("playback_eof_slack_sec", 5) : 5;
     m_playerController->SetNetworkTimeout(isLive ? liveTo : vodTo);
     m_playerController->SetRetryPolicy(
@@ -691,22 +689,20 @@ void VideoPanel::Stop() {
     else
       m_currentPlaybackPath = ResumeKey(path);
 
-    // P4 + GAP-fix + Q1: сброс retry-статуса и причины, политика
-    // (VOD для remote, off для локальных)
+    // Политика retry для VOD; канонические ключи playback_*.
+    // maxRetries читается из конфига — тот же ключ, что и в PlayChannel.
+    // Причина предыдущей ошибки сбрасывается при старте новой сессии.
     m_retryAttempt = 0;
     m_retryMax = 0;
     m_errorMessage.clear();
     {
       ConfigManager *cfg = GetConfig();
-      const int vodTo = cfg ? cfg->getInt("net_timeout_vod_sec", 15) : 15;
+      const int vodTo = cfg ? cfg->getInt("playback_net_timeout_vod_sec", 15) : 15;
+      const int vodRet = cfg ? cfg->getInt("playback_retry_max_vod", 2) : 2;
       const int eofSlack = cfg ? cfg->getInt("playback_eof_slack_sec", 5) : 5;
-      // SetNetworkTimeout(0) для локальных: BuildLoadfileOpts пропускает
-      // network-timeout при <= 0. RetryPolicy{} для локальных: maxRetries=0
-      // (retry off), watchdogMs=20000/eofSlackSec=5 — безвредно, явные значения
-      // политика получает в этапе 2.
       m_playerController->SetNetworkTimeout(remote ? vodTo : 0);
       m_playerController->SetRetryPolicy(
-          remote ? RetryPolicy{2, false, 500, 8000, 10,
+          remote ? RetryPolicy{vodRet, false, 500, 8000, 10,
                                vodTo * 1000 + 5000, eofSlack}
                  : RetryPolicy{});
     }

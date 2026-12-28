@@ -349,7 +349,7 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
         } else {
           const double pos = GetTimePos();
           const double dur = GetDuration();
-          if (dur > 0.0 && pos > 0.5 &&
+          if (m_retryPolicy.eofSlackSec > 0 && dur > 0.0 && pos > 0.5 &&
               (dur - pos) > static_cast<double>(m_retryPolicy.eofSlackSec))
             RetryOrFail(0, "truncated stream", "truncated stream");
           else if (m_stateCallback)

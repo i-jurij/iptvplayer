@@ -31,6 +31,12 @@ private:
   wxButton *m_clearXtreamCacheBtn = nullptr;
   wxStaticText *m_xtreamCacheSizeLabel = nullptr;
 
+  wxSpinCtrl *m_netTimeoutLiveSpin = nullptr;
+  wxSpinCtrl *m_netTimeoutVodSpin = nullptr;
+  wxSpinCtrl *m_retryLiveSpin = nullptr;
+  wxSpinCtrl *m_retryVodSpin = nullptr;
+  wxSpinCtrl *m_eofSlackSpin = nullptr;
+
   // Ссылки
   ConfigManager *m_config = nullptr;
   MainFrame *m_mainFrame = nullptr;

@@ -291,6 +291,94 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     contentSizer->Add(boxSizer, 0, wxEXPAND | wxALL, PAD);
   }
 
+  // --- Playback — Network & Retry (этап 2) ---
+  {
+    wxStaticBox *playbackStatic = new wxStaticBox(
+        scrolled, wxID_ANY, _U("Playback — Network & Retry"));
+    wxStaticBoxSizer *playbackSizer =
+        new wxStaticBoxSizer(playbackStatic, wxVERTICAL);
+    wxFlexGridSizer *playbackGrid =
+        new wxFlexGridSizer(2, FromDIP(5), FromDIP(10));
+
+    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
+                                       _U("Live stream timeout (s)")),
+                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_netTimeoutLiveSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
+    m_netTimeoutLiveSpin->SetRange(2, 60);
+    m_netTimeoutLiveSpin->SetValue(8);
+    m_netTimeoutLiveSpin->SetToolTip(_U(
+        "Connection/data timeout for live streams (HLS, radio, channels). "
+        "Range 2-60. Default 8."));
+    playbackGrid->Add(m_netTimeoutLiveSpin, 0, wxEXPAND);
+
+    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
+                                       _U("Video timeout (s)")),
+                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_netTimeoutVodSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
+    m_netTimeoutVodSpin->SetRange(5, 120);
+    m_netTimeoutVodSpin->SetValue(15);
+    m_netTimeoutVodSpin->SetToolTip(_U(
+        "Connection/data timeout for video files and network videos. "
+        "Range 5-120. Default 15."));
+    playbackGrid->Add(m_netTimeoutVodSpin, 0, wxEXPAND);
+
+    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
+                                       _U("Live load retries")),
+                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_retryLiveSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
+    m_retryLiveSpin->SetRange(0, 8);
+    m_retryLiveSpin->SetValue(3);
+    m_retryLiveSpin->SetToolTip(_U(
+        "How many times to reconnect to a live stream before showing an "
+        "error. 0 = show error immediately. Range 0-8. Default 3."));
+    playbackGrid->Add(m_retryLiveSpin, 0, wxEXPAND);
+
+    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
+                                       _U("Video load retries")),
+                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_retryVodSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
+    m_retryVodSpin->SetRange(0, 8);
+    m_retryVodSpin->SetValue(2);
+    m_retryVodSpin->SetToolTip(_U(
+        "How many times to retry a video (URL, network file, VOD) before "
+        "showing an error. 0 = show error immediately. Range 0-8. Default 2."));
+    playbackGrid->Add(m_retryVodSpin, 0, wxEXPAND);
+
+    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
+                                       _U("EOF slack (s)")),
+                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_eofSlackSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
+    m_eofSlackSpin->SetRange(0, 30);
+    m_eofSlackSpin->SetValue(5);
+    m_eofSlackSpin->SetToolTip(_U(
+        "Retry from saved position if a network video stops more than this "
+        "many seconds before its expected end (server closed the connection "
+        "without an error). 0 disables the check. Range 0-30. Default 5."));
+    playbackGrid->Add(m_eofSlackSpin, 0, wxEXPAND);
+
+    playbackSizer->Add(playbackGrid, 0, wxEXPAND | wxALL, INNER_PAD);
+
+    wxStaticText *playbackNote = new wxStaticText(
+        playbackStatic, wxID_ANY,
+        _U("Applies to the next playback, not to the current one."));
+    playbackSizer->Add(playbackNote, 0, wxALL, INNER_PAD);
+
+    contentSizer->Add(playbackSizer, 0, wxEXPAND | wxALL, PAD);
+  }
+
+  if (m_config) {
+    m_netTimeoutLiveSpin->SetValue(
+        m_config->getInt("playback_net_timeout_live_sec", 8));
+    m_netTimeoutVodSpin->SetValue(
+        m_config->getInt("playback_net_timeout_vod_sec", 15));
+    m_retryLiveSpin->SetValue(
+        m_config->getInt("playback_retry_max_live", 3));
+    m_retryVodSpin->SetValue(
+        m_config->getInt("playback_retry_max_vod", 2));
+    m_eofSlackSpin->SetValue(
+        m_config->getInt("playback_eof_slack_sec", 5));
+  }
+
   contentSizer->AddStretchSpacer(1);
 
   scrolled->SetSizer(contentSizer);
@@ -422,6 +510,16 @@ void SettingsDialog::RestoreDefaults() {
     m_resumeCompleteSpin->SetValue(95);
   if (m_resumeRewindSpin)
     m_resumeRewindSpin->SetValue(15);
+  if (m_netTimeoutLiveSpin)
+    m_netTimeoutLiveSpin->SetValue(8);
+  if (m_netTimeoutVodSpin)
+    m_netTimeoutVodSpin->SetValue(15);
+  if (m_retryLiveSpin)
+    m_retryLiveSpin->SetValue(3);
+  if (m_retryVodSpin)
+    m_retryVodSpin->SetValue(2);
+  if (m_eofSlackSpin)
+    m_eofSlackSpin->SetValue(5);
   if (m_restoreLastPlaybackRadio)
     m_restoreLastPlaybackRadio->SetSelection(2);
 }
@@ -503,6 +601,21 @@ void SettingsDialog::ApplySettings(bool saveConfig) {
       if (mode == "off")
         m_config->setSetting("last_playback_source", "");
     }
+    if (m_netTimeoutLiveSpin)
+      m_config->setInt("playback_net_timeout_live_sec",
+                       m_netTimeoutLiveSpin->GetValue());
+    if (m_netTimeoutVodSpin)
+      m_config->setInt("playback_net_timeout_vod_sec",
+                       m_netTimeoutVodSpin->GetValue());
+    if (m_retryLiveSpin)
+      m_config->setInt("playback_retry_max_live",
+                       m_retryLiveSpin->GetValue());
+    if (m_retryVodSpin)
+      m_config->setInt("playback_retry_max_vod",
+                       m_retryVodSpin->GetValue());
+    if (m_eofSlackSpin)
+      m_config->setInt("playback_eof_slack_sec",
+                       m_eofSlackSpin->GetValue());
     m_config->saveSettings();
     m_mainFrame->SetStatusText(_U("Settings saved."), 0);
 

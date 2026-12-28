@@ -56,6 +56,13 @@ ErrorCode ConfigManager::createDefaultSettings() {
   m_settings["channels_grid_threshold"] = "300";
   m_settings["favorites_grid_threshold"] = "300";
 
+  // Playback — network & retry (этап 2)
+  m_settings["playback_net_timeout_live_sec"] = "8";
+  m_settings["playback_net_timeout_vod_sec"] = "15";
+  m_settings["playback_retry_max_live"] = "3";
+  m_settings["playback_retry_max_vod"] = "2";
+  m_settings["playback_eof_slack_sec"] = "5";
+
   m_loaded = true;
 
   return ErrorCode::OK;
