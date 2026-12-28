@@ -440,6 +440,11 @@ void VideoPanel::OnEofTimer(wxTimerEvent &) {
   // === Temporary playlist fallback ===
   if (!m_isTempPlaylistPlaying)
     return;
+  if (m_isLoading || m_tempState != TempPlayState::Playing) {
+    m_eofFreezeCount = 0;
+    m_eofLastPos = -1.0;
+    return;
+  }
   if (m_tempPlaylist.size() < 2)
     return;
   // Fallback-EOF валиден только в Playing: на FileLoaded/Error позиция
@@ -761,10 +766,16 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     // ---- Обработка ошибки загрузки ----
     m_isLoading = false;
     m_tempState = TempPlayState::Error;
-    wxString errMsg = m_currentName.empty()
-                          ? wxString(_U("Failed to load stream"))
-                          : wxString::Format(_U("Failed to load «%s»"),
-                                             wxString::FromUTF8(m_currentName));
+    m_eofFreezeCount = 0;
+    m_eofLastPos = -1.0;
+    wxString errMsg = m_errorMessage.empty()
+        ? (m_currentName.empty()
+               ? wxString(_U("Failed to load stream"))
+               : wxString::Format(_U("Failed to load «%s»"),
+                                  wxString::FromUTF8(m_currentName)))
+        : wxString::Format(_U("Failed to load «%s»: %s"),
+                           wxString::FromUTF8(m_currentName), m_errorMessage);
+    m_errorMessage.clear();
     // В полноэкранном режиме статус-бар скрыт, используем диалог
     if (m_isFullscreen) {
       wxMessageBox(errMsg, _U("Error"), wxOK | wxICON_ERROR);
@@ -798,6 +809,7 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     break;
   }
   case PlayerState::FileLoaded: {
+    m_isLoading = false;
     m_lastFileLoadedTime = std::chrono::steady_clock::now();
     m_fileLoadedThisPlay = true;   // файл реально открыт
     m_wasPlayingBeforeStop = false;
@@ -821,6 +833,8 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
     if (m_fileLoadedThisPlay)
       m_wasPlayingBeforeStop = true;
     m_tempState = TempPlayState::Playing;
+    m_isLoading = false;
+    m_retryAttempt = 0;
     if (m_autoPausedByTabSwitch)
       m_autoPausedByTabSwitch = false;
     if (m_pendingTempPlay) {
@@ -948,4 +962,23 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
   }
   // ---- Обновляем UI кнопок ----
   UpdateUiButtons();
+}
+
+void VideoPanel::OnPlaybackError(int code, const std::string &message,
+                                 PlaybackErrorSeverity severity,
+                                 int attempt, int maxAttempts) {
+  // Q3: лог потока колбэков — видно в логах тестов 1–5
+  LOG_WARN("OnPlaybackError: code=%d sev=%d attempt=%d/%d msg=%s",
+           code, (int)severity, attempt, maxAttempts, message.c_str());
+  if (attempt > 0) {
+    m_isLoading = true;
+    m_tempState = TempPlayState::Loading;
+    m_retryAttempt = attempt;
+    m_retryMax = maxAttempts;
+    m_eofFreezeCount = 0;
+    m_eofLastPos = -1.0;
+    UpdateUiButtons();
+  } else if (attempt < 0) {
+    m_errorMessage = wxString::FromUTF8(message.c_str());
+  }
 }

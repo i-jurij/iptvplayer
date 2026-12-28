@@ -119,6 +119,10 @@ public:
   void StopRecording();
   bool IsRecording() const;
 
+  void SetRetryPolicy(const RetryPolicy &policy);
+  void SetNetworkTimeout(int sec);
+  void SetErrorCallback(ErrorCallback cb);
+
 private:
   // Debounce / reconciliation
   wxTimer m_reconcileTimer; // инициализируется в конструкторе
@@ -152,6 +156,10 @@ private:
   // при позднем SetBackend.
   IPlayerBackend::StreamInfoCallback m_streamInfoCallback;
   IPlayerBackend::RecordStateCallback m_recordStateCallback;
+
+  RetryPolicy m_retryPolicy;
+  int m_networkTimeout = 0;
+  ErrorCallback m_errorCallback;
 
   PlayerState m_state = PlayerState::Stopped;
   StateCallback m_onState;

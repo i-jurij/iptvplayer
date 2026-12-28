@@ -521,6 +521,14 @@ VideoPanel::VideoPanel(wxWindow *parent) : wxPanel(parent, wxID_ANY) {
             OnRecordStateChanged(isRecording, filename, error);
           });
         });
+
+    m_playerController->SetErrorCallback(
+        [this](int code, const std::string &msg,
+               PlaybackErrorSeverity sev, int attempt, int maxAttempts) {
+          wxTheApp->CallAfter([this, code, msg, sev, attempt, maxAttempts]() {
+            OnPlaybackError(code, msg, sev, attempt, maxAttempts);
+          });
+        });
   }
 
   // Таймер для статуса
@@ -825,7 +833,11 @@ void VideoPanel::UpdateUiButtons() {
     if (frame && frame->GetStatusBar()) {
       wxString statusText;
       if (m_isLoading) {
-        statusText = _U("Loading...");
+        if (m_retryAttempt > 0 && m_retryMax > 0)
+          statusText = wxString::Format(_U("Reconnecting %d/%d..."),
+                                        m_retryAttempt, m_retryMax);
+        else
+          statusText = _U("Loading...");
       } else {
         switch (effectiveState) {
         case UiState::Idle:

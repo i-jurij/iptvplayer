@@ -257,6 +257,33 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   } else {
     SetCurrentMediaKey("");
   }
+
+  // P4: сброс retry-статуса новой сессии (Q1: и старой причины ошибки)
+  m_retryAttempt = 0;
+  m_retryMax = 0;
+  m_errorMessage.clear();
+
+  // Q4: isLive вычисляется ПОСЛЕ SetCurrentMediaKey-блока — не менять
+  // порядок. Хрупкость осознана; этап 5 может заменить на явный признак
+  // (например, mediaType канала), не полагаясь на m_currentMediaKey.
+  // GAP-fix: политика retry для live/VOD (дефолты через getInt; ключи
+  // допишет этап 2, до тех пор getInt возвращает default)
+  {
+    const bool isLive = m_currentMediaKey.empty();
+    ConfigManager *cfg = GetConfig();
+    const int liveTo  = cfg ? cfg->getInt("net_timeout_live_sec", 8)  : 8;
+    const int vodTo   = cfg ? cfg->getInt("net_timeout_vod_sec", 15) : 15;
+    const int liveRet = cfg ? cfg->getInt("retry_max_live", 4) : 4;
+    const int vodRet  = cfg ? cfg->getInt("retry_max_vod", 2) : 2;
+    const int eofSlack = cfg ? cfg->getInt("playback_eof_slack_sec", 5) : 5;
+    m_playerController->SetNetworkTimeout(isLive ? liveTo : vodTo);
+    m_playerController->SetRetryPolicy(
+        isLive ? RetryPolicy{liveRet, true, 500, 8000, 10,
+                             liveTo * 1000 + 2000, eofSlack}
+               : RetryPolicy{vodRet, false, 500, 8000, 10,
+                             vodTo * 1000 + 5000, eofSlack});
+  }
+
   std::string url = ch.getUrl();
   m_currentName = NormalizeFileNameForDisk(ch.getName(), 128, Display);
   m_isLoading = true;
@@ -350,7 +377,10 @@ void VideoPanel::Stop() {
     m_playerController->Stop();
 
   m_isLoading = false;
-  m_loadAttempts = 0;
+  m_loadAttempts = 0;   // Q2: не трогаем в этапе 1 (см. примечание)
+  m_retryAttempt = 0;
+  m_retryMax = 0;
+  m_errorMessage.clear();  // Q1
 
   m_pendingTempPlay = false;
   m_pendingTempIndex = -1;
@@ -658,6 +688,26 @@ void VideoPanel::Stop() {
       m_currentPlaybackPath.clear();
     else
       m_currentPlaybackPath = ResumeKey(path);
+
+    // P4 + GAP-fix + Q1: сброс retry-статуса и причины, политика
+    // (VOD для remote, off для локальных)
+    m_retryAttempt = 0;
+    m_retryMax = 0;
+    m_errorMessage.clear();
+    {
+      ConfigManager *cfg = GetConfig();
+      const int vodTo = cfg ? cfg->getInt("net_timeout_vod_sec", 15) : 15;
+      const int eofSlack = cfg ? cfg->getInt("playback_eof_slack_sec", 5) : 5;
+      // SetNetworkTimeout(0) для локальных: BuildLoadfileOpts пропускает
+      // network-timeout при <= 0. RetryPolicy{} для локальных: maxRetries=0
+      // (retry off), watchdogMs=20000/eofSlackSec=5 — безвредно, явные значения
+      // политика получает в этапе 2.
+      m_playerController->SetNetworkTimeout(remote ? vodTo : 0);
+      m_playerController->SetRetryPolicy(
+          remote ? RetryPolicy{2, false, 500, 8000, 10,
+                               vodTo * 1000 + 5000, eofSlack}
+                 : RetryPolicy{});
+    }
 
     // Прогресс предыдущего воспроизведения больше не относится к новому
     // запуску: иначе Stop/Pause во время загрузки запишут чужую позицию.

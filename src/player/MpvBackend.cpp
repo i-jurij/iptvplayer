@@ -97,6 +97,16 @@ MpvBackend::MpvBackend(wxWindow *parentWindow, const MpvInitOptions &opts)
 
   // ВАЖНО: вместо отдельного потока — wakeup callback
   mpv_set_wakeup_callback(m_mpv, &MpvBackend::WakeupCallback, this);
+
+  // У1: таймерам нужны РАЗНЫЕ id. С дефолтным wxID_ANY Bind(wxEVT_TIMER, ..., id=wxID_ANY)
+  // матчит события любого таймера: каждый тик health-таймера звал бы и OnRetryTimer —
+  // retry стрелял бы через 500 мс вместо baseDelayMs.
+  m_retryTimer.SetOwner(this, wxID_HIGHEST + 1001);
+  m_healthTimer.SetOwner(this, wxID_HIGHEST + 1002);
+  Bind(wxEVT_TIMER, &MpvBackend::OnRetryTimer, this, wxID_HIGHEST + 1001);
+  Bind(wxEVT_TIMER, &MpvBackend::OnHealthTimer, this, wxID_HIGHEST + 1002);
+  m_healthTimer.Start(500, wxTIMER_CONTINUOUS);
+  m_loadfile5Args = mpv_client_api_version() >= MPV_MAKE_VERSION(2, 3);
 }
 
 MpvBackend::~MpvBackend() { Shutdown(); }
@@ -131,6 +141,9 @@ void MpvBackend::Shutdown() {
   if (!m_mpv)
     return;
 
+  m_retryTimer.Stop();
+  m_healthTimer.Stop();
+
   if (m_isRecording) {
     StopRecording();
   }
@@ -164,24 +177,12 @@ void MpvBackend::Shutdown() {
 bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   if (!m_mpv)
     return false;
-
-  // Опция "start" глобальна для инстанса mpv и применяется к следующему
-  // loadfile. Всегда задаём явно, иначе позиция от предыдущего PlayUrl
-  // «протечёт» в этот файл. "none" — валидный сброс к дефолту (REL_TIME_NONE);
-  // "0" не означает «начало файла» при rebase-start-time=no.
-  // НЕ добавлять "start" в reset-on-next-file: сброс применится при переходе
-  // к следующему файлу и обнулит значение, выставленное до loadfile.
-  if (startPosition > 0.0) {
-    const std::string startStr = std::to_string(startPosition);
-    mpv_set_option_string(m_mpv, "start", startStr.c_str());
-  } else {
-    mpv_set_option_string(m_mpv, "start", "none");
-  }
-
-  const char *cmd[] = {"loadfile", path.c_str(), nullptr};
-  int r = mpv_command(m_mpv, cmd);
-  //LOG_DEBUG("mpv loadfile '%s' start=%.2f -> %d", path.c_str(), startPosition, r);
-  return r >= 0;
+  m_retryCount = 0;
+  m_retryStartPos = 0.0;
+  m_lastPlayingSince = 0.0;
+  m_recordWasActive = false;
+  m_lastUrl.clear();
+  return Loadfile(path, BuildLoadfileOpts(startPosition));
 }
 
 void MpvBackend::WakeupCallback(void *ctx) {
@@ -238,6 +239,10 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
   }
 
   switch (ev->event_id) {
+  case MPV_EVENT_START_FILE:
+    m_loadConfirmed = true;
+    m_watchdogArmed = false;
+    break;
   case MPV_EVENT_FILE_LOADED: {
     //LOG_DEBUG("MpvBackend: FILE_LOADED");
     EmitStreamInfo();
@@ -250,6 +255,9 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     if (m_stateCallback) {
       m_stateCallback(2); // 2 = FILE_LOADED
     }
+    m_loadConfirmed = true;
+    m_watchdogArmed = false;
+    m_lastPlayingSince = wxGetUTCTimeMillis().GetValue() / 1000.0;
     break;
   }
   case MPV_EVENT_PLAYBACK_RESTART: {
@@ -315,24 +323,50 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     break;
   }
   case MPV_EVENT_END_FILE: {
-    auto *end = static_cast<mpv_event_end_file *>(ev->data);
-    if (end && end->reason == MPV_END_FILE_REASON_ERROR) {
-      LOG_ERROR("MpvBackend: END_FILE with error code: %d", end->error);
-      if (m_stateCallback) {
-        m_stateCallback(4); // 4 = Error
-      }
-    } else {
-      // Нормальное завершение (включая остановку пользователем)
-      if (m_stateCallback) {
-        m_stateCallback(0); // 0 = Stopped
+    mpv_event_end_file *end = (mpv_event_end_file *)ev->data;
+    if (!end)
+      break; // У4: defensive — данные END_FILE всегда приходят, но подстрахуемся как в старом коде
+
+    m_watchdogArmed = false;
+    bool handledEarly = false;
+
+    if (end->reason == MPV_END_FILE_REASON_REDIRECT) {
+      handledEarly = true;
+    } else if (end->reason == MPV_END_FILE_REASON_STOP ||
+               end->reason == MPV_END_FILE_REASON_QUIT) {
+      if (end->reason == MPV_END_FILE_REASON_STOP && m_stateCallback)
+        m_stateCallback(0);
+      handledEarly = true;
+    }
+
+    if (!handledEarly) {
+      const int code = end->error;
+      if (code == MPV_ERROR_SUCCESS) {
+        if (m_retryPolicy.restartOnEof) {
+          RetryOrFail(0, "live stream ended", "stream ended after retries");
+        } else {
+          const double pos = GetTimePos();
+          const double dur = GetDuration();
+          if (dur > 0.0 && pos > 0.5 &&
+              (dur - pos) > static_cast<double>(m_retryPolicy.eofSlackSec))
+            RetryOrFail(0, "truncated stream", "truncated stream");
+          else if (m_stateCallback)
+            m_stateCallback(0);
+        }
+      } else if (!ClassifyEndFileError(code)) {
+        if (m_isRecording) StopRecording();
+        m_recordWasActive = false;
+        if (m_errorCallback)
+          m_errorCallback(code, BuildErrorDescription(code),
+                          PlaybackErrorSeverity::Fatal, -1, -1);
+        if (m_stateCallback) m_stateCallback(4);
+      } else {
+        RetryOrFail(code, "load error", std::string());
       }
     }
+
     EmitProgress();
-
-    if (m_isRecording) {
-      StopRecording();
-    }
-
+    if (m_isRecording) StopRecording();
     break;
   }
   default:
@@ -343,21 +377,12 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
 bool MpvBackend::PlayUrl(const std::string &url, double startPosition) {
   if (!m_mpv)
     return false;
-
-  if (startPosition > 0.0) {
-    const std::string startStr = std::to_string(startPosition);
-    mpv_set_option_string(m_mpv, "start", startStr.c_str());
-  } else {
-    mpv_set_option_string(m_mpv, "start", "none");
-  }
-
+  m_retryCount = 0;
+  m_retryStartPos = 0.0;
+  m_lastPlayingSince = 0.0;
+  m_recordWasActive = false;
   m_lastUrl = url;
-  const char *cmd[] = {"loadfile", m_lastUrl.c_str(), nullptr};
-  int r = mpv_command(m_mpv, cmd);
-  // LOG_DEBUG("mpv loadurl '%s' start=%.2f -> %d",
-  // SanitizeUrlForLog(m_lastUrl).c_str(),
-  //           startPosition, r);
-  return r >= 0;
+  return Loadfile(url, BuildLoadfileOpts(startPosition));
 }
 
 void MpvBackend::Play() {
@@ -375,6 +400,12 @@ void MpvBackend::Pause() {
 void MpvBackend::Stop() {
   if (!m_mpv)
     return;
+  m_retryTimer.Stop();
+  m_watchdogArmed = false;
+  ++m_playEpoch;
+  m_retryCount = 0;
+  m_lastPlayingSince = 0.0;
+  m_loadConfirmed = false;
   ShowOsdText("", 0);
   const char *cmd[] = {"stop", nullptr};
   mpv_command(m_mpv, cmd);
@@ -1153,4 +1184,129 @@ void MpvBackend::ShowOsdText(const std::string &text, int durationMs) {
   }
 
   mpv_command_string(m_mpv, cmd.c_str());
+}
+
+bool MpvBackend::Loadfile(const std::string &path, const std::string &opts) {
+  ++m_playEpoch;
+  m_loadConfirmed = false;
+  int r = -1;
+  if (opts.empty()) {
+    const char *cmd[] = {"loadfile", path.c_str(), nullptr};
+    r = mpv_command(m_mpv, cmd);
+  } else if (m_loadfile5Args) {
+    const char *cmd[] = {"loadfile", path.c_str(), "replace", "-1",
+                         opts.c_str(), nullptr};
+    r = mpv_command(m_mpv, cmd);
+  } else {
+    const char *cmd[] = {"loadfile", path.c_str(), "replace",
+                         opts.c_str(), nullptr};
+    r = mpv_command(m_mpv, cmd);
+  }
+  if (r < 0)
+    LOG_ERROR("MpvBackend: loadfile failed: %s", mpv_error_string(r));
+  if (r >= 0) {
+    m_watchdogArmed = true;
+    m_watchdogArmedAt = wxGetUTCTimeMillis().GetValue();
+  }
+  return r >= 0;
+}
+
+std::string MpvBackend::BuildLoadfileOpts(double startPos) const {
+  std::string s;
+  if (startPos > 0.0) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "start=%.2f", startPos);
+    s += buf;
+  }
+  if (m_networkTimeoutSec > 0) {
+    if (!s.empty()) s += ",";
+    s += "network-timeout=";
+    s += std::to_string(m_networkTimeoutSec);
+  }
+  return s;
+}
+
+void MpvBackend::MaybeResetRetryCount() {
+  if (m_lastPlayingSince > 0.0) {
+    const double nowSec = wxGetUTCTimeMillis().GetValue() / 1000.0;
+    if (nowSec - m_lastPlayingSince > m_retryPolicy.stabilityResetSec)
+      m_retryCount = 0;
+  }
+}
+
+void MpvBackend::ScheduleRetry(int errorCode, const std::string &reasonText) {
+  ++m_retryCount;
+  const int shift = std::min<int>(m_retryCount - 1, 4);
+  const int delay = std::min<int>(m_retryPolicy.baseDelayMs << shift,
+                                  m_retryPolicy.maxDelayMs);
+  m_retryTimer.Stop();
+  m_retryEpoch = m_playEpoch;
+  m_retryTimer.StartOnce(delay);
+  if (m_errorCallback)
+    m_errorCallback(errorCode, "reconnecting",
+                    PlaybackErrorSeverity::Retryable,
+                    m_retryCount, m_retryPolicy.maxRetries);
+  LOG_INFO("MpvBackend: retry scheduled (%s): attempt %d/%d, delay %d ms",
+           reasonText.c_str(), m_retryCount, m_retryPolicy.maxRetries, delay);
+}
+
+void MpvBackend::RetryOrFail(int errorCode, const std::string &reasonText,
+                             const std::string &finalMessage) {
+  if (m_isRecording) {
+    m_recordWasActive = true;
+    StopRecording();
+  }
+  MaybeResetRetryCount();
+  if (m_retryCount < m_retryPolicy.maxRetries) {
+    m_retryStartPos = m_retryPolicy.restartOnEof ? 0.0 : GetTimePos();
+    ScheduleRetry(errorCode, reasonText);
+    return;
+  }
+  m_recordWasActive = false;
+  if (m_errorCallback) {
+    const std::string msg = finalMessage.empty()
+        ? BuildErrorDescription(errorCode) : finalMessage;
+    m_errorCallback(errorCode, msg, PlaybackErrorSeverity::Fatal, -1, -1);
+  }
+  if (m_stateCallback) m_stateCallback(4);
+}
+
+bool MpvBackend::ClassifyEndFileError(int code) const {
+  switch (code) {
+  case MPV_ERROR_NOTHING_TO_PLAY:
+  case MPV_ERROR_UNKNOWN_FORMAT:
+  case MPV_ERROR_UNSUPPORTED:
+  case MPV_ERROR_AO_INIT_FAILED:
+  case MPV_ERROR_VO_INIT_FAILED:
+  case MPV_ERROR_INVALID_PARAMETER:
+    return false;
+  default:
+    return true;
+  }
+}
+
+std::string MpvBackend::BuildErrorDescription(int code) const {
+  const char *s = mpv_error_string(code);
+  if (s && *s)
+    return std::string(s);
+  return "mpv error " + std::to_string(code);
+}
+
+void MpvBackend::OnRetryTimer(wxTimerEvent &) {
+  if (m_retryEpoch != m_playEpoch) return;
+  if (m_lastUrl.empty()) return;
+  const double startPos = m_retryStartPos;
+  m_retryStartPos = 0.0;
+  Loadfile(m_lastUrl, BuildLoadfileOpts(startPos));
+}
+
+void MpvBackend::OnHealthTimer(wxTimerEvent &) {
+  if (m_watchdogArmed && !m_loadConfirmed) {
+    const int64_t now = wxGetUTCTimeMillis().GetValue();
+    if (now - m_watchdogArmedAt >= m_retryPolicy.watchdogMs) {
+      m_watchdogArmed = false;
+      RetryOrFail(0, "watchdog timeout", "no response from source");
+      return;
+    }
+  }
 }

@@ -19,6 +19,22 @@ struct ProgressInfo {
   bool pausedForCache = false; // ждёт ли буфер
 };
 
+enum class PlaybackErrorSeverity { Retryable, Fatal };
+
+using ErrorCallback = std::function<void(int code, const std::string &message,
+                                          PlaybackErrorSeverity severity,
+                                          int attempt, int maxRetries)>;
+
+struct RetryPolicy {
+  int maxRetries = 0;
+  bool restartOnEof = false;
+  int baseDelayMs = 500;
+  int maxDelayMs = 8000;
+  int stabilityResetSec = 10;
+  int watchdogMs = 20000;
+  int eofSlackSec = 5;
+};
+
 class IPlayerBackend {
 public:
   virtual ~IPlayerBackend() = default;
@@ -118,4 +134,8 @@ public:
   virtual void StartRecording(const std::string &filename) = 0;
   virtual void StopRecording() = 0;
   virtual bool IsRecording() const = 0;
+
+  virtual void SetErrorCallback(ErrorCallback cb) {}
+  virtual void SetRetryPolicy(const RetryPolicy &policy) {}
+  virtual void SetNetworkTimeout(int seconds) {}
 };

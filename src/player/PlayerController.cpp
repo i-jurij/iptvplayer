@@ -243,6 +243,13 @@ void PlayerController::SetBackend(std::unique_ptr<IPlayerBackend> backend) {
 
   if (m_recordStateCallback)
     m_backend->SetRecordStateCallback(m_recordStateCallback);
+
+  if (m_backend) {
+    m_backend->SetRetryPolicy(m_retryPolicy);
+    m_backend->SetNetworkTimeout(m_networkTimeout);
+    if (m_errorCallback)
+      m_backend->SetErrorCallback(m_errorCallback);
+  }
 }
 
 void PlayerController::SetInfoCallback(InfoCallback cb) {
@@ -517,4 +524,20 @@ void PlayerController::StopRecording() {
 
 bool PlayerController::IsRecording() const {
   return m_backend ? m_backend->IsRecording() : false;
+}
+
+void PlayerController::SetRetryPolicy(const RetryPolicy &policy) {
+  m_retryPolicy = policy;
+  if (m_backend)
+    m_backend->SetRetryPolicy(policy);
+}
+void PlayerController::SetNetworkTimeout(int sec) {
+  m_networkTimeout = sec;
+  if (m_backend)
+    m_backend->SetNetworkTimeout(sec);
+}
+void PlayerController::SetErrorCallback(ErrorCallback cb) {
+  m_errorCallback = std::move(cb);
+  if (m_backend)
+    m_backend->SetErrorCallback(m_errorCallback);
 }

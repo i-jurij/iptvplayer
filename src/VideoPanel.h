@@ -195,6 +195,8 @@ private:
   bool m_bufferingStatusShown = false;
   int m_loadAttempts = 0;
   wxString m_errorMessage;
+  int m_retryAttempt = 0;
+  int m_retryMax = 0;
   void SetErrorStatus(const wxString &errorMsg);
 
   wxTimer m_forceBlackTimer;
@@ -370,6 +372,9 @@ private:
   void OnTempPlaylistOpenFolder(wxCommandEvent &evt);
   void OnVideoAreaResize(wxSizeEvent &event);
   void OnPlayerState(wxCommandEvent &evt);
+  void OnPlaybackError(int code, const std::string &message,
+                       PlaybackErrorSeverity severity,
+                       int attempt, int maxAttempts);
   void OnEofTimer(wxTimerEvent &evt);
   void OnHideCursorTimer(wxTimerEvent &);
 
