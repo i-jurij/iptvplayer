@@ -182,6 +182,7 @@ bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   m_lastPlayingSince = 0.0;
   m_recordWasActive = false;
   m_lastUrl.clear();
+  m_everPlayed = false;
   return Loadfile(path, BuildLoadfileOpts(startPosition));
 }
 
@@ -256,6 +257,7 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
       m_stateCallback(2); // 2 = FILE_LOADED
     }
     m_loadConfirmed = true;
+    m_everPlayed = true;
     m_watchdogArmed = false;
     m_lastPlayingSince = wxGetUTCTimeMillis().GetValue() / 1000.0;
     break;
@@ -382,6 +384,7 @@ bool MpvBackend::PlayUrl(const std::string &url, double startPosition) {
   m_lastPlayingSince = 0.0;
   m_recordWasActive = false;
   m_lastUrl = url;
+  m_everPlayed = false;
   return Loadfile(url, BuildLoadfileOpts(startPosition));
 }
 
@@ -1189,6 +1192,8 @@ void MpvBackend::ShowOsdText(const std::string &text, int durationMs) {
 bool MpvBackend::Loadfile(const std::string &path, const std::string &opts) {
   ++m_playEpoch;
   m_loadConfirmed = false;
+  if (m_mpv)
+    mpv_set_property_string(m_mpv, "ytdl", m_ytdlEnabled ? "yes" : "no");
   int r = -1;
   if (opts.empty()) {
     const char *cmd[] = {"loadfile", path.c_str(), nullptr};
@@ -1252,6 +1257,18 @@ void MpvBackend::ScheduleRetry(int errorCode, const std::string &reasonText) {
 
 void MpvBackend::RetryOrFail(int errorCode, const std::string &reasonText,
                              const std::string &finalMessage) {
+  // A: мёртвый URL → сразу Fatal, без попыток retry
+  if (!m_everPlayed) {
+    if (m_isRecording) StopRecording();
+    m_recordWasActive = false;
+    if (m_errorCallback) {
+      const std::string msg = finalMessage.empty()
+          ? BuildErrorDescription(errorCode) : finalMessage;
+      m_errorCallback(errorCode, msg, PlaybackErrorSeverity::Fatal, -1, -1);
+    }
+    if (m_stateCallback) m_stateCallback(4);
+    return;
+  }
   if (m_isRecording) {
     m_recordWasActive = true;
     StopRecording();

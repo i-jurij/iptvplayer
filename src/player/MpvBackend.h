@@ -125,6 +125,7 @@ public:
   void SetNetworkTimeout(int seconds) override {
     m_networkTimeoutSec = seconds;
   }
+  void SetYtdlEnabled(bool enabled) override { m_ytdlEnabled = enabled; }
 
 private:
   // --- retry engine (stage 1) ---
@@ -140,9 +141,11 @@ private:
   double m_lastPlayingSince = 0.0;
   bool m_loadfile5Args = false;
   int m_networkTimeoutSec = 0;
+  bool m_ytdlEnabled = true;
   wxTimer m_retryTimer;
   wxTimer m_healthTimer;
   ErrorCallback m_errorCallback;
+  bool m_everPlayed = false;
 
   bool m_isRecording = false;
   RecordStateCallback m_recordStateCb;

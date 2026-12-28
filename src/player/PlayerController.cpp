@@ -249,6 +249,7 @@ void PlayerController::SetBackend(std::unique_ptr<IPlayerBackend> backend) {
     m_backend->SetNetworkTimeout(m_networkTimeout);
     if (m_errorCallback)
       m_backend->SetErrorCallback(m_errorCallback);
+    m_backend->SetYtdlEnabled(m_ytdlEnabled);
   }
 }
 
@@ -540,4 +541,9 @@ void PlayerController::SetErrorCallback(ErrorCallback cb) {
   m_errorCallback = std::move(cb);
   if (m_backend)
     m_backend->SetErrorCallback(m_errorCallback);
+}
+void PlayerController::SetYtdlEnabled(bool enabled) {
+  m_ytdlEnabled = enabled;
+  if (m_backend)
+    m_backend->SetYtdlEnabled(enabled);
 }

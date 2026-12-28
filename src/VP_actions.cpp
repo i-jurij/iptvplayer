@@ -283,6 +283,8 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
                : RetryPolicy{vodRet, false, 500, 8000, 10,
                              vodTo * 1000 + 5000, eofSlack});
   }
+  // B: ytdl=no для IPTV — убирает 20-с задержку ytdl_hook на каждом URL
+  m_playerController->SetYtdlEnabled(false);
 
   std::string url = ch.getUrl();
   m_currentName = NormalizeFileNameForDisk(ch.getName(), 128, Display);
@@ -707,6 +709,14 @@ void VideoPanel::Stop() {
           remote ? RetryPolicy{2, false, 500, 8000, 10,
                                vodTo * 1000 + 5000, eofSlack}
                  : RetryPolicy{});
+    }
+    // B: ytdl=no для IPTV-путей (.m3u8/.m3u/.ts), yes для локальных VOD
+    {
+      const wxString lower = path.Lower();
+      const bool looksIptv = remote &&
+          (lower.EndsWith(".m3u8") || lower.EndsWith(".m3u") ||
+           lower.EndsWith(".ts"));
+      m_playerController->SetYtdlEnabled(!looksIptv);
     }
 
     // Прогресс предыдущего воспроизведения больше не относится к новому

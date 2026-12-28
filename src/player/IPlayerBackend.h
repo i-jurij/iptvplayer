@@ -138,4 +138,5 @@ public:
   virtual void SetErrorCallback(ErrorCallback cb) {}
   virtual void SetRetryPolicy(const RetryPolicy &policy) {}
   virtual void SetNetworkTimeout(int seconds) {}
+  virtual void SetYtdlEnabled(bool enabled) {}
 };

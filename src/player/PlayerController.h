@@ -122,6 +122,7 @@ public:
   void SetRetryPolicy(const RetryPolicy &policy);
   void SetNetworkTimeout(int sec);
   void SetErrorCallback(ErrorCallback cb);
+  void SetYtdlEnabled(bool enabled);
 
 private:
   // Debounce / reconciliation
@@ -160,6 +161,7 @@ private:
   RetryPolicy m_retryPolicy;
   int m_networkTimeout = 0;
   ErrorCallback m_errorCallback;
+  bool m_ytdlEnabled = true;
 
   PlayerState m_state = PlayerState::Stopped;
   StateCallback m_onState;
