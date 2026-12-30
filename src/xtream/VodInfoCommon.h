@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include <wx/bitmap.h>
@@ -59,4 +60,16 @@ bool PostersAllowedByOwner(const wxWindow *w);
 
 // UTF-8 std::string → wxString. Общий хелпер info-панелей.
 inline wxString Str(const std::string &s) { return wxString::FromUTF8(s); }
+
+// Общий колбэк клика "Trailer" — используется VodInfoMovies и VodInfoSeries.
+using PlayTrailerCallback =
+    std::function<void(const std::string &url, const std::string &title)>;
+
+// Общий обработчик клика "Trailer": нормализует URL (голый YouTube ID →
+// https://www.youtube.com/watch?v=<id>), вызывает cb(url, title) если URL
+// валиден. trailerUrl пуст / невалиден → no-op. titleText может быть
+// nullptr (тогда title = "").
+void FireTrailer(const std::string &trailerUrl, wxStaticText *titleText,
+                 const PlayTrailerCallback &cb);
+
 } // namespace xtream

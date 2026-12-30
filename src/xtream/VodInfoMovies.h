@@ -28,9 +28,13 @@ public:
   // Cleared by the next SetVod()/Clear().
   void ShowStatusMessage(const wxString &msg);
 
-  using PlayCallback = std::function<void(int64_t streamId,
-                                          bool fromBeginning)>;
-  void SetPlayCallback(PlayCallback cb) { m_onPlay = std::move(cb); }
+   using PlayCallback = std::function<void(int64_t streamId,
+                                           bool fromBeginning)>;
+   void SetPlayCallback(PlayCallback cb) { m_onPlay = std::move(cb); }
+
+   void SetPlayTrailerCallback(xtream::PlayTrailerCallback cb) {
+     m_onPlayTrailer = std::move(cb);
+   }
 
 private:
   void BuildUi();
@@ -61,8 +65,9 @@ private:
   bool m_hasResume = false;
   std::string m_posterUrl;
   wxBitmap m_posterBitmap;
-  std::string m_trailerUrl;
-  PlayCallback m_onPlay;
+   std::string m_trailerUrl;
+   PlayCallback m_onPlay;
+   xtream::PlayTrailerCallback m_onPlayTrailer;
 
   static constexpr int kPosterW = 220;
   static constexpr int kPosterH = 330;

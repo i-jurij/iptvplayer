@@ -125,7 +125,11 @@ public:
   void SetNetworkTimeout(int seconds) override {
     m_networkTimeoutSec = seconds;
   }
-  void SetYtdlEnabled(bool enabled) override { m_ytdlEnabled = enabled; }
+   void SetYtdlEnabled(bool enabled) override {
+     m_ytdlEnabled = enabled;
+     if (m_mpv && m_initialized)
+       TrySetProp("ytdl", enabled ? "yes" : "no", m_ytdlAvailable);
+   }
 
 private:
   // --- retry engine (stage 1) ---
@@ -139,9 +143,12 @@ private:
   bool m_watchdogArmed = false;
   int64_t m_watchdogArmedAt = 0;
   double m_lastPlayingSince = 0.0;
-  bool m_loadfile5Args = false;
-  int m_networkTimeoutSec = 0;
-  bool m_ytdlEnabled = true;
+   bool m_loadfile5Args = false;
+   int m_networkTimeoutSec = 0;
+   bool m_initialized = false;
+   bool m_ytdlAvailable = true;
+   bool m_ytdlEnabled = true;
+   bool TrySetProp(const char *name, const std::string &value, bool &available);
   wxTimer m_retryTimer;
   wxTimer m_healthTimer;
   ErrorCallback m_errorCallback;
@@ -179,11 +186,22 @@ private:
   std::atomic<bool> m_wakeupPending{false};
   bool m_processingEvents = false;
 
-  // Вспомогательные для получения данных
-  double GetTimePos() const;
-  double GetDuration() const;
-  double GetPercentPos() const;
-  double GetCacheDuration() const;
-  int GetCachePercent() const;
-  bool IsPausedForCache() const;
+   // Вспомогательные для получения данных
+   double GetTimePos() const;
+   double GetDuration() const;
+   double GetPercentPos() const;
+   double GetCacheDuration() const;
+   int GetCachePercent() const;
+   bool IsPausedForCache() const;
+
+   // --- stalled detection (v3+) ---
+   bool m_aborting = false;
+   double m_stallProbePos = 0.0;
+   int64_t m_stallProbeMs = 0;
+   int64_t m_stallSinceMs = 0;
+   int64_t m_lastOsdUpdateMs = 0;
+   bool m_bufferingOsdShown = false;
+   void AbortLoad();
+   void ClearStallOsd();
+   static bool ReadPropAsBool(mpv_handle *mpv, const char *name, bool &out);
 };

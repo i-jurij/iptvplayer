@@ -41,18 +41,16 @@ public:
     m_onPlayEpisode = std::move(cb);
   }
 
-  using SeasonsCallback = std::function<void()>;
-  void SetSeasonsCallback(SeasonsCallback cb) {
-    m_onSeasons = std::move(cb);
-  }
+   using SeasonsCallback = std::function<void()>;
+   void SetSeasonsCallback(SeasonsCallback cb) {
+     m_onSeasons = std::move(cb);
+   }
 
-  using PlayTrailerCallback = std::function<void(
-      const std::string &url, const std::string &title)>;
-  void SetPlayTrailerCallback(PlayTrailerCallback cb) {
-    m_onPlayTrailer = std::move(cb);
-  }
+   void SetPlayTrailerCallback(xtream::PlayTrailerCallback cb) {
+     m_onPlayTrailer = std::move(cb);
+   }
 
-  void SetSeasonEpisodeCounts(int seasons, int episodes);
+   void SetSeasonEpisodeCounts(int seasons, int episodes);
 
 private:
   void BuildUi();
@@ -88,9 +86,9 @@ private:
   std::string m_trailerUrl;
   ResumeInfo m_resume;
 
-  PlayEpisodeCallback m_onPlayEpisode;
-  SeasonsCallback m_onSeasons;
-  PlayTrailerCallback m_onPlayTrailer;
+   PlayEpisodeCallback m_onPlayEpisode;
+   SeasonsCallback m_onSeasons;
+   xtream::PlayTrailerCallback m_onPlayTrailer;
 
   static constexpr int kPosterW = 220;
   static constexpr int kPosterH = 330;

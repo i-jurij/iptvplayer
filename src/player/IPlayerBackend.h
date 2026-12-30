@@ -33,6 +33,8 @@ struct RetryPolicy {
   int stabilityResetSec = 10;
   int watchdogMs = 20000;
   int eofSlackSec = 5;
+  // Эскалация stalled: 0 = только OSD, без retry.
+  int stallTimeoutSec = 0;
 };
 
 class IPlayerBackend {
@@ -135,8 +137,8 @@ public:
   virtual void StopRecording() = 0;
   virtual bool IsRecording() const = 0;
 
-  virtual void SetErrorCallback(ErrorCallback cb) {}
-  virtual void SetRetryPolicy(const RetryPolicy &policy) {}
-  virtual void SetNetworkTimeout(int seconds) {}
-  virtual void SetYtdlEnabled(bool enabled) {}
+  virtual void SetErrorCallback(ErrorCallback) = 0;
+  virtual void SetRetryPolicy(const RetryPolicy &) = 0;
+  virtual void SetNetworkTimeout(int) = 0;
+  virtual void SetYtdlEnabled(bool) = 0;
 };

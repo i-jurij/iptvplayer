@@ -14,6 +14,8 @@
 #include <wx/notebook.h>
 #include <wx/textdlg.h>
 
+#include <wx/spinctrl.h>
+
 #include <cassert>
 
 #include <algorithm>
@@ -232,6 +234,10 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   m_resumeAppliedPos = 0.0;
   m_lastResumeSaveMs = 0;
 
+  // Трейлер: Vod без streamId (тот же признак, что в MainFrame::PlayChannel).
+  const bool isTrailer =
+      ch.getMediaType() == MediaType::Vod && ch.getStreamId() <= 0;
+
   // Прогресс предыдущего воспроизведения больше не относится к новому
   // запуску — иначе Stop() в окне загрузки запишет чужую позицию под новым
   // mediaKey (pre-existing VOD→VOD / live→VOD баг).
@@ -267,7 +273,7 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
   // isLive вычисляется строго после SetCurrentMediaKey-блока — не менять
   // порядок; этап 5 может заменить на явный признак канала.
   {
-    const bool isLive = m_currentMediaKey.empty();
+    const bool isLive = m_currentMediaKey.empty() && !isTrailer;
     ConfigManager *cfg = GetConfig();
     const int liveTo  = cfg ? cfg->getInt("playback_net_timeout_live_sec", 8)  : 8;
     const int vodTo   = cfg ? cfg->getInt("playback_net_timeout_vod_sec", 15) : 15;
@@ -277,12 +283,13 @@ void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
     m_playerController->SetNetworkTimeout(isLive ? liveTo : vodTo);
     m_playerController->SetRetryPolicy(
         isLive ? RetryPolicy{liveRet, true, 500, 8000, 10,
-                             liveTo * 1000 + 2000, eofSlack}
+                             liveTo * 1000 + 2000, eofSlack, liveTo + 12}
                : RetryPolicy{vodRet, false, 500, 8000, 10,
-                             vodTo * 1000 + 5000, eofSlack});
+                             vodTo * 1000 + 5000, eofSlack, vodTo + 12});
   }
-  // B: ytdl=no для IPTV — убирает 20-с задержку ytdl_hook на каждом URL
-  m_playerController->SetYtdlEnabled(false);
+  // Трейлер — YouTube в нашем плеере, ему yt-dlp НУЖЕН. Прочее из
+  // каналов/Xtream — прямой поток, yt-dlp только удваивает время до ошибки.
+  m_playerController->SetYtdlEnabled(isTrailer);
 
   std::string url = ch.getUrl();
   m_currentName = NormalizeFileNameForDisk(ch.getName(), 128, Display);
@@ -703,17 +710,14 @@ void VideoPanel::Stop() {
       m_playerController->SetNetworkTimeout(remote ? vodTo : 0);
       m_playerController->SetRetryPolicy(
           remote ? RetryPolicy{vodRet, false, 500, 8000, 10,
-                               vodTo * 1000 + 5000, eofSlack}
-                 : RetryPolicy{});
+                               vodTo * 1000 + 5000, eofSlack, vodTo + 12}
+                 : BuildLocalRetryPolicy());
     }
-    // B: ytdl=no для IPTV-путей (.m3u8/.m3u/.ts), yes для локальных VOD
-    {
-      const wxString lower = path.Lower();
-      const bool looksIptv = remote &&
-          (lower.EndsWith(".m3u8") || lower.EndsWith(".m3u") ||
-           lower.EndsWith(".ts"));
-      m_playerController->SetYtdlEnabled(!looksIptv);
-    }
+    // Temp-play: произвольный URL (Open URL/recent/плейлист) — yt-dlp нужен.
+    // Каналы ставят false в PlayChannel. Трейлеры — true через PlayChannel
+    // (isTrailer). IPTV-URL из recent через temp-play даст задержку ytdl —
+    // осознанный компромисс минимальной версии.
+    m_playerController->SetYtdlEnabled(true);
 
     // Прогресс предыдущего воспроизведения больше не относится к новому
     // запуску: иначе Stop/Pause во время загрузки запишут чужую позицию.
@@ -1026,4 +1030,65 @@ void VideoPanel::RestoreLocalFile(const wxString &path) {
     }
   }
   StartTempPlayAsync(path, idx, false, "restore");
+}
+
+RetryPolicy VideoPanel::BuildLocalRetryPolicy() const {
+  ConfigManager *cfg = GetConfig();
+  const int ret = cfg ? cfg->getInt("playback_retry_max_local", 1) : 1;
+  int stall = cfg ? cfg->getInt("playback_stall_timeout_local_sec", -1) : -1;
+  if (stall < 0)
+    stall = 30;
+  RetryPolicy p;
+  p.maxRetries = std::max(0, ret);
+  p.restartOnEof = false;
+  p.baseDelayMs = 500;
+  p.maxDelayMs = 8000;
+  p.stabilityResetSec = 10;
+  p.watchdogMs = std::max(20000, stall * 1000 + 5000);
+  p.eofSlackSec = 0;
+  p.stallTimeoutSec = std::max(0, stall);
+  return p;
+}
+
+bool VideoPanel::EditPlaybackRecoverySettings() {
+  ConfigManager *cfg = GetConfig();
+  if (!cfg)
+    return false;
+  const RetryPolicy cur = BuildLocalRetryPolicy();
+
+  wxDialog dlg(this, wxID_ANY, _U("Playback recovery"));
+  auto *root = new wxBoxSizer(wxVERTICAL);
+  auto *grid = new wxFlexGridSizer(2, FromDIP(6), FromDIP(8));
+  grid->AddGrowableCol(1, 1);
+
+  grid->Add(new wxStaticText(&dlg, wxID_ANY, _U("Local files: retry attempts")),
+            0, wxALIGN_CENTER_VERTICAL);
+  auto *spRet = new wxSpinCtrl(&dlg, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                               wxDefaultSize, wxSP_ARROW_KEYS, 0, 10,
+                               cur.maxRetries);
+  grid->Add(spRet, 1, wxEXPAND);
+
+  grid->Add(new wxStaticText(&dlg, wxID_ANY,
+                             _U("Local files: stall timeout, s (0 = OSD only)")),
+            0, wxALIGN_CENTER_VERTICAL);
+  auto *spStall = new wxSpinCtrl(&dlg, wxID_ANY, wxEmptyString,
+                                 wxDefaultPosition, wxDefaultSize,
+                                 wxSP_ARROW_KEYS, 0, 300, cur.stallTimeoutSec);
+  grid->Add(spStall, 1, wxEXPAND);
+
+  root->Add(grid, 0, wxEXPAND | wxALL, FromDIP(10));
+  root->Add(dlg.CreateButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL,
+            FromDIP(10));
+  dlg.SetSizerAndFit(root);
+  dlg.CentreOnParent();
+  if (dlg.ShowModal() != wxID_OK)
+    return false;
+
+  cfg->setInt("playback_retry_max_local", spRet->GetValue());
+  cfg->setInt("playback_stall_timeout_local_sec", spStall->GetValue());
+  cfg->saveSettings();
+
+  if (!m_currentPlaybackPath.IsEmpty() && m_playerController)
+    m_playerController->SetRetryPolicy(BuildLocalRetryPolicy());
+  return true;
 }

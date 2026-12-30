@@ -589,8 +589,9 @@ public:
   void ApplyMoviesSort();
   void OnMoviesSortChanged(wxCommandEvent &event);
   void OnMovieSelected(const std::string &mediaKey, size_t index);
-  void OnPlayVod(int64_t streamId, bool fromBeginning = false);
-  void SetMoviesListMode(MoviesListMode mode);
+   void OnPlayVod(int64_t streamId, bool fromBeginning = false);
+   void OnPlayMovieTrailer(const std::string &url, const std::string &title);
+   void SetMoviesListMode(MoviesListMode mode);
   void LoadMoviesFavorites();
   void LoadMoviesWatchlist();
   void LoadMoviesRecentlyAdded();

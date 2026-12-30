@@ -405,9 +405,5 @@ void VodInfoMovies::OnPlayFromBeginning(wxCommandEvent &) {
 }
 
 void VodInfoMovies::OnTrailer(wxCommandEvent &) {
-  if (m_trailerUrl.empty())
-    return;
-  const wxString url = xtream::NormalizeTrailerUrl(m_trailerUrl);
-  if (!url.IsEmpty())
-    wxLaunchDefaultBrowser(url);
+  xtream::FireTrailer(m_trailerUrl, m_titleText, m_onPlayTrailer);
 }

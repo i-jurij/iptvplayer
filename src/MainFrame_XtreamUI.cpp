@@ -235,6 +235,10 @@ void MainFrame::EnsureMoviesPanel() {
       [this](int64_t id, bool fromBeginning) {
         OnPlayVod(id, fromBeginning);
       });
+  m_moviesInfo->SetPlayTrailerCallback(
+      [this](const std::string &url, const std::string &title) {
+        OnPlayMovieTrailer(url, title);
+      });
 
   splitter->SplitVertically(m_moviesCards, m_moviesInfo);
 
@@ -650,6 +654,28 @@ void MainFrame::OnPlayVod(int64_t streamId, bool fromBeginning) {
   m_currentVodStreamId = streamId;
 
   PlayChannel(ch, startPosition);
+}
+
+void MainFrame::OnPlayMovieTrailer(const std::string &url,
+                                   const std::string &title) {
+  if (url.empty() || !m_videoPanel)
+    return;
+
+  Channel ch;
+  ch.setName(title.empty() ? std::string(_U("Trailer").utf8_str().data())
+                           : title);
+  ch.setUrl(url);
+  if (Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex))
+    ch.setPlaylistName(pl->getTitle());
+  ch.setMediaType(MediaType::Vod);
+  ch.setStreamId(0); // признак трейлера — Vod без streamId
+
+  // Источник — страница Movies, иначе Stop из трейлера не вернёт на вкладку.
+  if (m_moviesPageIdx != wxNOT_FOUND && m_moviesPage)
+    m_videoPanel->m_playbackSource = m_moviesPage;
+
+  // mediaKey пустой — позиция трейлера не сохраняется.
+  PlayChannel(ch, 0.0, std::string());
 }
 
 void MainFrame::OnMoviesToggle(wxCommandEvent &) {

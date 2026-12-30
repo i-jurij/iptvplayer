@@ -157,6 +157,19 @@ wxString NormalizeTrailerUrl(const std::string &idOrUrl) {
       std::string("https://www.youtube.com/watch?v=") + idOrUrl);
 }
 
+void FireTrailer(const std::string &trailerUrl, wxStaticText *titleText,
+                 const PlayTrailerCallback &cb) {
+  if (trailerUrl.empty() || !cb)
+    return;
+  const wxString url = NormalizeTrailerUrl(trailerUrl);
+  if (url.IsEmpty())
+    return;
+  const std::string title =
+      titleText ? std::string(titleText->GetLabel().utf8_str().data())
+                : std::string();
+  cb(std::string(url.utf8_str().data()), title);
+}
+
 int WrapTextToSizer(wxStaticText *ctrl, int maxWidth) {
   if (!ctrl || !ctrl->IsShown())
     return 0;

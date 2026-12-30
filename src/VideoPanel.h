@@ -154,8 +154,9 @@ public:
   // --- Рантайм-настройки mpv (для меню) ---
   void SetMpvPropertyAndPersist(const char *name, const std::string &value);
   void ResetMpvPropertyToDefault(const char *name);
-  void SetNetworkCacheMB(int mb);
-  void ResetNetworkCacheToDefault();
+   void SetNetworkCacheMB(int mb);
+   void ResetNetworkCacheToDefault();
+   bool EditPlaybackRecoverySettings();
 
 private:
   StreamInfo m_lastStreamInfoData;
@@ -179,7 +180,8 @@ private:
   bool InitializeRecordDirectory();
 
   // Читает mpv - *ключи из ConfigManager в MpvInitOptions.
-  MpvInitOptions LoadMpvOptionsFromConfig() const;
+   MpvInitOptions LoadMpvOptionsFromConfig() const;
+   RetryPolicy BuildLocalRetryPolicy() const;
 
   // Возвращает ConfigManager через Application (или nullptr).
   ConfigManager *GetConfig() const;

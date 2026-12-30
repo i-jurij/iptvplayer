@@ -8,6 +8,23 @@
 #include <cstring>
 #include <locale.h>
 
+bool MpvBackend::TrySetProp(const char *name, const std::string &value,
+                            bool &available) {
+  if (!m_mpv || !available)
+    return false;
+  const int r = mpv_set_property_string(m_mpv, name, value.c_str());
+  if (r >= 0)
+    return true;
+  if (r == MPV_ERROR_PROPERTY_NOT_FOUND || r == MPV_ERROR_OPTION_NOT_FOUND) {
+    available = false;
+    LOG_WARN("MpvBackend: '%s' absent in this mpv build (%s); disabled", name,
+             mpv_error_string(r));
+    return false;
+  }
+  LOG_WARN("MpvBackend: set '%s' failed: %s", name, mpv_error_string(r));
+  return false;
+}
+
 MpvBackend::MpvBackend(wxWindow *parentWindow, const MpvInitOptions &opts)
     : m_parentWindow(parentWindow) {
   //LOG_DEBUG("MpvBackend::MpvBackend()");
@@ -84,6 +101,9 @@ MpvBackend::MpvBackend(wxWindow *parentWindow, const MpvInitOptions &opts)
   }
 
   int st = mpv_initialize(m_mpv);
+  m_initialized = (st >= 0);
+  if (!m_initialized)
+    LOG_ERROR("MpvBackend: mpv_initialize failed: %s", mpv_error_string(st));
   // LOG_DEBUG("mpv_initialize returned %d", st);
 
   mpv_request_log_messages(m_mpv, "warn");
@@ -181,7 +201,7 @@ bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   m_retryStartPos = 0.0;
   m_lastPlayingSince = 0.0;
   m_recordWasActive = false;
-  m_lastUrl.clear();
+   m_lastUrl = path; // цель для OnRetryTimer: локаль тоже ретраится
   m_everPlayed = false;
   return Loadfile(path, BuildLoadfileOpts(startPosition));
 }
@@ -371,10 +391,15 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     if (m_isRecording) StopRecording();
     break;
   }
-  default:
-    break;
-  }
-}
+   case MPV_EVENT_HOOK:
+     // mpv_hook_add мы не вызываем — hook нам приходить не должен.
+     // Отвечать за чужой хук — UB (client.h). Логируем и игнорируем.
+     LOG_ERROR("MpvBackend: unexpected MPV_EVENT_HOOK (no hooks registered)");
+     break;
+   default:
+     break;
+   }
+ }
 
 bool MpvBackend::PlayUrl(const std::string &url, double startPosition) {
   if (!m_mpv)
@@ -1314,16 +1339,101 @@ void MpvBackend::OnRetryTimer(wxTimerEvent &) {
   if (m_lastUrl.empty()) return;
   const double startPos = m_retryStartPos;
   m_retryStartPos = 0.0;
+  // Эхо AbortLoad либо пришло, либо не придёт никогда (загрузка отменена
+  // без END_FILE). Без сброса следующая сессия живёт с m_aborting=true:
+  // без OSD и без эскалации, а её ошибка съедается как эхо. Тихая смерть.
+  m_aborting = false;
   Loadfile(m_lastUrl, BuildLoadfileOpts(startPos));
 }
 
 void MpvBackend::OnHealthTimer(wxTimerEvent &) {
-  if (m_watchdogArmed && !m_loadConfirmed) {
-    const int64_t now = wxGetUTCTimeMillis().GetValue();
-    if (now - m_watchdogArmedAt >= m_retryPolicy.watchdogMs) {
-      m_watchdogArmed = false;
-      RetryOrFail(0, "watchdog timeout", "no response from source");
-      return;
-    }
+  const int64_t nowMs = wxGetUTCTimeMillis().GetValue();
+
+  // 1) watchdog загрузки
+  if (m_watchdogArmed && !m_loadConfirmed &&
+      nowMs - m_watchdogArmedAt >= m_retryPolicy.watchdogMs) {
+    m_watchdogArmed = false;
+    RetryOrFail(0, "watchdog timeout", "no response from source");
+    AbortLoad();
+    return;
   }
+
+  // 2) stalled: недолив кэша ИЛИ замерший playback-time
+  bool paused = false;
+  ReadPropAsBool(m_mpv, "pause", paused);
+  const bool armed =
+      m_loadConfirmed && m_lastPlayingSince > 0.0 && !paused && !m_aborting;
+  if (!armed) {
+    m_stallProbePos = GetTimePos();
+    m_stallProbeMs = nowMs;
+    ClearStallOsd();
+    return;
+  }
+
+  const double pos = GetTimePos();
+  if (std::abs(pos - m_stallProbePos) > 0.05) {
+    m_stallProbePos = pos;
+    m_stallProbeMs = nowMs;
+  }
+
+  // Порог из политики сессии (network-timeout на локаль не действует).
+  const int64_t timeoutMs =
+      static_cast<int64_t>(m_retryPolicy.stallTimeoutSec) * 1000;
+  const int64_t probeMs = timeoutMs > 0 ? timeoutMs : 30000;
+  const bool cacheStarved = IsPausedForCache();
+  const bool frozen = (nowMs - m_stallProbeMs) >= probeMs;
+  if (!cacheStarved && !frozen) {
+    ClearStallOsd();
+    return;
+  }
+
+  if (m_stallSinceMs == 0) {
+    m_stallSinceMs = cacheStarved ? nowMs : m_stallProbeMs;
+    m_lastOsdUpdateMs = 0;
+  }
+  if (nowMs - m_lastOsdUpdateMs >= 1000) {
+    m_lastOsdUpdateMs = nowMs;
+    const wxString osd =
+        cacheStarved
+            ? wxString::Format(_U("Buffering %d%%"), GetCachePercent())
+            : _U("Buffering...");
+    ShowOsdText(std::string(osd.ToUTF8().data()), 1100);
+    m_bufferingOsdShown = true;
+  }
+
+  if (timeoutMs > 0 && nowMs - m_stallSinceMs >= timeoutMs) {
+    m_stallSinceMs = 0;
+    m_lastOsdUpdateMs = 0;
+    RetryOrFail(0, cacheStarved ? "stalled playback" : "playback frozen",
+                "playback stalled");
+    AbortLoad();
+  }
+}
+
+// ============================================================================
+// Stalled detection helpers (v3+)
+// ============================================================================
+
+bool MpvBackend::ReadPropAsBool(mpv_handle *mpv, const char *name, bool &out) {
+  if (!mpv || !name)
+    return false;
+  int64_t val = 0;
+  const int ret = mpv_get_property(mpv, name, MPV_FORMAT_INT64, &val);
+  if (ret < 0)
+    return false;
+  out = (val != 0);
+  return true;
+}
+
+void MpvBackend::AbortLoad() {
+  m_aborting = true;
+}
+
+void MpvBackend::ClearStallOsd() {
+  if (m_bufferingOsdShown) {
+    m_bufferingOsdShown = false;
+    ShowOsdText("", 0);
+  }
+  m_stallSinceMs = 0;
+  m_lastOsdUpdateMs = 0;
 }
