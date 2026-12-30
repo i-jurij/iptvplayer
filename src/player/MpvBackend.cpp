@@ -283,10 +283,13 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     break;
   }
   case MPV_EVENT_PLAYBACK_RESTART: {
-    //LOG_DEBUG("MpvBackend: PLAYBACK_RESTART");
     EmitStreamInfo();
     EmitProgress();
-    if (m_stateCallback) {
+    // Playing — только после подтверждённой загрузки (FILE_LOADED ставит
+    // m_loadConfirmed, Д3). PLAYBACK_RESTART при застрявшем TLS приходит
+    // до FILE_LOADED: без гейта статус показывает «Воспроизведение»,
+    // которого не было. Сиквы не задет: loadConfirmed к ним уже true.
+    if (m_stateCallback && m_loadConfirmed) {
       m_stateCallback(1); // 1 = Playing
     }
     break;
@@ -313,7 +316,9 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
         val = *static_cast<int64_t *>(prop->data);
       }
       bool paused = (val != 0);
-      if (m_stateCallback) {
+      // pause=false до FILE_LOADED — init-шум: ложный Playing снимет
+      // Loading в UI. Пауза (paused=true) легитимна в любой момент.
+      if (m_stateCallback && (paused || m_loadConfirmed)) {
         m_stateCallback(paused ? 3 : 1);
       }
       EmitProgress();
@@ -391,11 +396,6 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     if (m_isRecording) StopRecording();
     break;
   }
-   case MPV_EVENT_HOOK:
-     // mpv_hook_add мы не вызываем — hook нам приходить не должен.
-     // Отвечать за чужой хук — UB (client.h). Логируем и игнорируем.
-     LOG_ERROR("MpvBackend: unexpected MPV_EVENT_HOOK (no hooks registered)");
-     break;
    default:
      break;
    }
@@ -1361,8 +1361,11 @@ void MpvBackend::OnHealthTimer(wxTimerEvent &) {
   // 2) stalled: недолив кэша ИЛИ замерший playback-time
   bool paused = false;
   ReadPropAsBool(m_mpv, "pause", paused);
-  const bool armed =
-      m_loadConfirmed && m_lastPlayingSince > 0.0 && !paused && !m_aborting;
+    // m_lastPlayingSince не требуем: после сбоя hook-этапа FILE_LOADED может
+  // не прийти вовсе, а сессия будет «жива» (ffmpeg перецепляется) без
+  // единого кадра. Достаточно loadConfirmed — замерший pos всё равно
+  // накапливает застой через окно здоровья.
+  const bool armed = m_loadConfirmed && !paused && !m_aborting;
   if (!armed) {
     m_stallProbePos = GetTimePos();
     m_stallProbeMs = nowMs;
