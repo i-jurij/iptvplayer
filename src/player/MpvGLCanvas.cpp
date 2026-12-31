@@ -207,8 +207,8 @@ void MpvGLCanvas::DrawSpinner() {
   // 1.0 соответствует physW/2 пикселя по обеим осям (uScale = (1, physW/physH)).
   const int minInt = (physW < physH) ? physW : physH;
   const float minSide = float(minInt);
-  const float radius = 0.04f * minSide / float(physW);
-  const float thickness = 0.006f * minSide / float(physW);
+  const float radius = 0.071f * minSide / float(physW);
+  const float thickness = 0.0107f * minSide / float(physW);
 
   float angle = m_spinnerAngle * M_PI / 180.0f;
   float progress = fmod(m_spinnerAngle / 120.0f, 1.0f);
