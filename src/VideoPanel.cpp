@@ -828,7 +828,6 @@ void VideoPanel::UpdateUiButtons() {
   }
 
   // ---- Обновляем статусбар ----
-  if (IsShownOnScreen()) {
     wxFrame *frame = dynamic_cast<wxFrame *>(wxGetTopLevelParent(this));
     if (frame && frame->GetStatusBar()) {
       wxString statusText;
@@ -854,13 +853,17 @@ void VideoPanel::UpdateUiButtons() {
           break;
         }
       }
-      frame->SetStatusText(statusText, 0);
-      // Если статус пустой (Idle и не загрузка) – очищаем второй слот
-      if (effectiveState == UiState::Idle && !m_isLoading) {
-        frame->SetStatusText("", 1);
+      // Error-состояние не затирает сообщение, выставленное SetErrorStatus.
+      // Иначе запись и обнуление идут в одном стеке OnPlayerState(Error) —
+      // пользователь не видит ни "Error", ни причины.
+      if (m_tempState != TempPlayState::Error) {
+        frame->SetStatusText(statusText, 0);
+        if (effectiveState == UiState::Idle && !m_isLoading) {
+          frame->SetStatusText("", 1);
+        }
       }
     }
-  }
+  
   UpdateRecordButtonState();
 }
 

@@ -6,7 +6,68 @@
 #include <wx/log.h>
 
 #include <cstring>
+#include <iomanip>   // std::setprecision (fix 8)
+#include <locale>    // std::locale::classic() (fix 8)
 #include <locale.h>
+#include <sstream>   // std::ostringstream (fix 8)
+
+template <typename T>
+static bool SafeGetProperty(mpv_handle *mpv, const char *prop, mpv_format fmt,
+                            T *out) {
+  if (!mpv || !prop || !out)
+    return false;
+  int ret = mpv_get_property(mpv, prop, fmt, out);
+  return ret >= 0;
+}
+
+double MpvBackend::GetTimePos() const {
+  if (!m_mpv)
+    return 0.0;
+  double pos = 0.0;
+  SafeGetProperty(m_mpv, "playback-time", MPV_FORMAT_DOUBLE, &pos);
+  return pos < 0 ? 0.0 : pos;
+}
+
+double MpvBackend::GetDuration() const {
+  if (!m_mpv)
+    return 0.0;
+  double dur = 0.0;
+  SafeGetProperty(m_mpv, "duration", MPV_FORMAT_DOUBLE, &dur);
+  return dur < 0 ? 0.0 : dur;
+}
+
+double MpvBackend::GetPercentPos() const {
+  if (!m_mpv)
+    return 0.0;
+  double percent = 0.0;
+  SafeGetProperty(m_mpv, "percent-pos", MPV_FORMAT_DOUBLE, &percent);
+  return std::clamp(percent, 0.0, 100.0);
+}
+
+double MpvBackend::GetCacheDuration() const {
+  if (!m_mpv)
+    return 0.0;
+  double cache_sec = 0.0;
+  SafeGetProperty(m_mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE,
+                  &cache_sec);
+  return cache_sec < 0 ? 0.0 : cache_sec;
+}
+
+int MpvBackend::GetCachePercent() const {
+  if (!m_mpv)
+    return 0;
+  int64_t cache_pct = 0;
+  SafeGetProperty(m_mpv, "cache-buffering-state", MPV_FORMAT_INT64, &cache_pct);
+  return std::clamp(static_cast<int>(cache_pct), 0, 100);
+}
+
+bool MpvBackend::IsPausedForCache() const {
+  if (!m_mpv)
+    return false;
+  int64_t paused = 0;
+  SafeGetProperty(m_mpv, "paused-for-cache", MPV_FORMAT_INT64, &paused);
+  return paused != 0;
+}
 
 bool MpvBackend::TrySetProp(const char *name, const std::string &value,
                             bool &available) {
@@ -202,7 +263,11 @@ bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   m_lastPlayingSince = 0.0;
   m_recordWasActive = false;
    m_lastUrl = path; // цель для OnRetryTimer: локаль тоже ретраится
-  m_everPlayed = false;
+  m_aborting = false;    // AbortLoad without retry left flag hanging
+  m_lastKnownPos = 0.0;  // previous session cache must not leak into new file
+  m_lastKnownDur = 0.0;
+  // m_echoPending NOT reset: stop echo may arrive after new file start —
+  // flag cleared only by its own echo or next stop.
   return Loadfile(path, BuildLoadfileOpts(startPosition));
 }
 
@@ -277,7 +342,6 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
       m_stateCallback(2); // 2 = FILE_LOADED
     }
     m_loadConfirmed = true;
-    m_everPlayed = true;
     m_watchdogArmed = false;
     m_lastPlayingSince = wxGetUTCTimeMillis().GetValue() / 1000.0;
     break;
@@ -344,15 +408,46 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
     auto *msg = static_cast<mpv_event_log_message *>(ev->data);
     if (!msg || !msg->text)
       break;
-    std::string line = std::string("[mpv/") +
-                       (msg->prefix ? msg->prefix : "?") + "] " + msg->text;
-    LOG_ERROR("%s", line.c_str());
+    // Log file: as before.
+    std::string logLine = std::string("[mpv/") +
+                          (msg->prefix ? msg->prefix : "?") + "] " + msg->text;
+    LOG_ERROR("%s", logLine.c_str());
+    // Ring buffer for HTTP 4xx detection: no prefix, no \n.
+    std::string ringLine(msg->prefix ? msg->prefix : "");
+    ringLine += ": ";
+    ringLine += msg->text;
+    while (!ringLine.empty() &&
+           (ringLine.back() == '\n' || ringLine.back() == '\r'))
+      ringLine.pop_back();
+    m_logRing.push_back(std::move(ringLine));
+    if (m_logRing.size() > 32)
+      m_logRing.pop_front();
     break;
   }
   case MPV_EVENT_END_FILE: {
     mpv_event_end_file *end = (mpv_event_end_file *)ev->data;
     if (!end)
-      break; // У4: defensive — данные END_FILE всегда приходят, но подстрахуемся как в старом коде
+      break;
+
+    // Echo-guard: echo of our own stop from AbortLoad — session already
+    // closed by fatal, no END_FILE processing needed. Before m_aborting check:
+    // otherwise STOP/QUIT echo would consume m_aborting branch before guard sees it,
+    // and echoPending would remain hanging. m_aborting cleared —
+    // otherwise it stays true until next PlayUrl (fix 9).
+    if (m_echoPending &&
+        (end->reason == MPV_END_FILE_REASON_STOP ||
+         end->reason == MPV_END_FILE_REASON_QUIT)) {
+      m_echoPending = false;
+      m_aborting = false;
+      break;
+    }
+    // Error file whose session was already closed: retry scheduled,
+    // this END_FILE is echo of dying load, not a new source. Without guard
+    // stall-escalation would count the attempt twice.
+    if (m_aborting && m_retryTimer.IsRunning()) {
+      m_aborting = false;
+      break;
+    }
 
     m_watchdogArmed = false;
     bool handledEarly = false;
@@ -372,8 +467,8 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
         if (m_retryPolicy.restartOnEof) {
           RetryOrFail(0, "live stream ended", "stream ended after retries");
         } else {
-          const double pos = GetTimePos();
-          const double dur = GetDuration();
+          const double pos = m_lastKnownPos; // properties unavailable after END_FILE
+          const double dur = m_lastKnownDur;
           if (m_retryPolicy.eofSlackSec > 0 && dur > 0.0 && pos > 0.5 &&
               (dur - pos) > static_cast<double>(m_retryPolicy.eofSlackSec))
             RetryOrFail(0, "truncated stream", "truncated stream");
@@ -381,12 +476,7 @@ void MpvBackend::HandleEvent(mpv_event *ev) {
             m_stateCallback(0);
         }
       } else if (!ClassifyEndFileError(code)) {
-        if (m_isRecording) StopRecording();
-        m_recordWasActive = false;
-        if (m_errorCallback)
-          m_errorCallback(code, BuildErrorDescription(code),
-                          PlaybackErrorSeverity::Fatal, -1, -1);
-        if (m_stateCallback) m_stateCallback(4);
+        EmitFatal(code, BuildErrorDescription(code));
       } else {
         RetryOrFail(code, "load error", std::string());
       }
@@ -409,7 +499,9 @@ bool MpvBackend::PlayUrl(const std::string &url, double startPosition) {
   m_lastPlayingSince = 0.0;
   m_recordWasActive = false;
   m_lastUrl = url;
-  m_everPlayed = false;
+  m_aborting = false;
+  m_lastKnownPos = 0.0;
+  m_lastKnownDur = 0.0;
   return Loadfile(url, BuildLoadfileOpts(startPosition));
 }
 
@@ -434,6 +526,9 @@ void MpvBackend::Stop() {
   m_retryCount = 0;
   m_lastPlayingSince = 0.0;
   m_loadConfirmed = false;
+  m_echoPending = false;   // user-initiated stop: echo-guard must not swallow
+                           // END_FILE from this stop — otherwise UI won't get
+                           // state 0 (Stopped) after EmitFatal + AbortLoad
   ShowOsdText("", 0);
   const char *cmd[] = {"stop", nullptr};
   mpv_command(m_mpv, cmd);
@@ -522,6 +617,14 @@ void MpvBackend::PrevSubtitleTrack() {
 }
 
 void MpvBackend::EmitProgress() {
+  // Cache before early return: retry needs position even without callback.
+  // Guard prevents END_FILE call from overwriting cache with zero.
+  double p = 0.0, d = 0.0;
+  if (SafeGetProperty(m_mpv, "playback-time", MPV_FORMAT_DOUBLE, &p) && p >= 0.0)
+    m_lastKnownPos = p;
+  if (SafeGetProperty(m_mpv, "duration", MPV_FORMAT_DOUBLE, &d) && d > 0.0)
+    m_lastKnownDur = d;
+
   if (!m_progressCallback) {
     return;
   }
@@ -540,64 +643,6 @@ void MpvBackend::EmitProgress() {
         //    info.cachePercent, info.pausedForCache ? 1 : 0);
 
   m_progressCallback(info);
-}
-
-template <typename T>
-static bool SafeGetProperty(mpv_handle *mpv, const char *prop, mpv_format fmt,
-                            T *out) {
-  if (!mpv || !prop || !out)
-    return false;
-  int ret = mpv_get_property(mpv, prop, fmt, out);
-  return ret >= 0;
-}
-
-double MpvBackend::GetTimePos() const {
-  if (!m_mpv)
-    return 0.0;
-  double pos = 0.0;
-  SafeGetProperty(m_mpv, "playback-time", MPV_FORMAT_DOUBLE, &pos);
-  return pos < 0 ? 0.0 : pos;
-}
-
-double MpvBackend::GetDuration() const {
-  if (!m_mpv)
-    return 0.0;
-  double dur = 0.0;
-  SafeGetProperty(m_mpv, "duration", MPV_FORMAT_DOUBLE, &dur);
-  return dur < 0 ? 0.0 : dur;
-}
-
-double MpvBackend::GetPercentPos() const {
-  if (!m_mpv)
-    return 0.0;
-  double percent = 0.0;
-  SafeGetProperty(m_mpv, "percent-pos", MPV_FORMAT_DOUBLE, &percent);
-  return std::clamp(percent, 0.0, 100.0);
-}
-
-double MpvBackend::GetCacheDuration() const {
-  if (!m_mpv)
-    return 0.0;
-  double cache_sec = 0.0;
-  SafeGetProperty(m_mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE,
-                  &cache_sec);
-  return cache_sec < 0 ? 0.0 : cache_sec;
-}
-
-int MpvBackend::GetCachePercent() const {
-  if (!m_mpv)
-    return 0;
-  int64_t cache_pct = 0;
-  SafeGetProperty(m_mpv, "cache-buffering-state", MPV_FORMAT_INT64, &cache_pct);
-  return std::clamp(static_cast<int>(cache_pct), 0, 100);
-}
-
-bool MpvBackend::IsPausedForCache() const {
-  if (!m_mpv)
-    return false;
-  int64_t paused = 0;
-  SafeGetProperty(m_mpv, "paused-for-cache", MPV_FORMAT_INT64, &paused);
-  return paused != 0;
 }
 
 void MpvBackend::EmitStreamInfo() {
@@ -1217,6 +1262,7 @@ void MpvBackend::ShowOsdText(const std::string &text, int durationMs) {
 bool MpvBackend::Loadfile(const std::string &path, const std::string &opts) {
   ++m_playEpoch;
   m_loadConfirmed = false;
+  m_logRing.clear();   // ring belongs only to current attempt
   if (m_mpv)
     mpv_set_property_string(m_mpv, "ytdl", m_ytdlEnabled ? "yes" : "no");
   int r = -1;
@@ -1244,9 +1290,10 @@ bool MpvBackend::Loadfile(const std::string &path, const std::string &opts) {
 std::string MpvBackend::BuildLoadfileOpts(double startPos) const {
   std::string s;
   if (startPos > 0.0) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "start=%.2f", startPos);
-    s += buf;
+    std::ostringstream os;
+    os.imbue(std::locale::classic()); // "12.34", not "12,34" under LC_NUMERIC=ru_RU
+    os << std::fixed << std::setprecision(2) << "start=" << startPos;
+    s += os.str();
   }
   if (m_networkTimeoutSec > 0) {
     if (!s.empty()) s += ",";
@@ -1257,6 +1304,11 @@ std::string MpvBackend::BuildLoadfileOpts(double startPos) const {
 }
 
 void MpvBackend::MaybeResetRetryCount() {
+  // Not in playback — reset not for us. Without guard, a session that
+  // already played (m_lastPlayingSince > 0) after loadfile failure would
+  // reset counter on every retry — infinite loop.
+  if (!m_loadConfirmed)
+    return;
   if (m_lastPlayingSince > 0.0) {
     const double nowSec = wxGetUTCTimeMillis().GetValue() / 1000.0;
     if (nowSec - m_lastPlayingSince > m_retryPolicy.stabilityResetSec)
@@ -1281,35 +1333,62 @@ void MpvBackend::ScheduleRetry(int errorCode, const std::string &reasonText) {
 }
 
 void MpvBackend::RetryOrFail(int errorCode, const std::string &reasonText,
-                             const std::string &finalMessage) {
-  // A: мёртвый URL → сразу Fatal, без попыток retry
-  if (!m_everPlayed) {
-    if (m_isRecording) StopRecording();
-    m_recordWasActive = false;
-    if (m_errorCallback) {
-      const std::string msg = finalMessage.empty()
-          ? BuildErrorDescription(errorCode) : finalMessage;
-      m_errorCallback(errorCode, msg, PlaybackErrorSeverity::Fatal, -1, -1);
-    }
-    if (m_stateCallback) m_stateCallback(4);
+                              const std::string &finalMessage) {
+  // Server explicitly refused (HTTP 4xx, except 408/429): retry pointless —
+  // report immediately without waiting for backoff.
+  std::string netDetail;
+  if (IsFatalNetworkError(netDetail)) {
+    EmitFatal(errorCode, netDetail);
     return;
   }
-  if (m_isRecording) {
-    m_recordWasActive = true;
-    StopRecording();
-  }
+
+  // Stability reset — BEFORE clearing m_loadConfirmed: MaybeResetRetryCount
+  // checks m_loadConfirmed (guard against infinite retry on loadfile failure,
+  // see MaybeResetRetryCount fix).
   MaybeResetRetryCount();
+
+  m_loadConfirmed = false;
+
   if (m_retryCount < m_retryPolicy.maxRetries) {
-    m_retryStartPos = m_retryPolicy.restartOnEof ? 0.0 : GetTimePos();
+    if (m_isRecording) {
+      m_recordWasActive = true; // recording continues as segment on retry
+      StopRecording();
+    }
+    m_retryStartPos = m_retryPolicy.restartOnEof ? 0.0 : m_lastKnownPos;
     ScheduleRetry(errorCode, reasonText);
     return;
   }
-  m_recordWasActive = false;
-  if (m_errorCallback) {
-    const std::string msg = finalMessage.empty()
-        ? BuildErrorDescription(errorCode) : finalMessage;
-    m_errorCallback(errorCode, msg, PlaybackErrorSeverity::Fatal, -1, -1);
+
+  EmitFatal(errorCode,
+            finalMessage.empty() ? BuildErrorDescription(errorCode)
+                                 : finalMessage);
+}
+
+bool MpvBackend::IsFatalNetworkError(std::string &detail) const {
+  for (const std::string &line : m_logRing) {
+    if (line.find("HTTP error 408") != std::string::npos ||
+        line.find("HTTP error 429") != std::string::npos)
+      continue; // client timeout and rate limit — transient
+    if (line.find("HTTP error 4") != std::string::npos) {
+      detail = line;
+      return true;
+    }
   }
+  return false;
+}
+
+void MpvBackend::EmitFatal(int errorCode, const std::string &msg) {
+  // Session ended. Clear m_loadConfirmed — otherwise stall-detector
+  // escalates on idle player with flags from previous session. Bump epoch and
+  // Stop() — otherwise a tick already queued in wxWidgets would silently
+  // restart m_lastUrl behind the error status.
+  m_loadConfirmed = false;
+  ++m_playEpoch;
+  m_retryTimer.Stop();
+  if (m_isRecording) StopRecording();
+  m_recordWasActive = false;
+  if (m_errorCallback)
+    m_errorCallback(errorCode, msg, PlaybackErrorSeverity::Fatal, -1, -1);
   if (m_stateCallback) m_stateCallback(4);
 }
 
@@ -1339,11 +1418,15 @@ void MpvBackend::OnRetryTimer(wxTimerEvent &) {
   if (m_lastUrl.empty()) return;
   const double startPos = m_retryStartPos;
   m_retryStartPos = 0.0;
-  // Эхо AbortLoad либо пришло, либо не придёт никогда (загрузка отменена
-  // без END_FILE). Без сброса следующая сессия живёт с m_aborting=true:
-  // без OSD и без эскалации, а её ошибка съедается как эхо. Тихая смерть.
+  // Echo of AbortLoad either arrived or never will (load cancelled
+  // without END_FILE). Without reset, next session lives with m_aborting=true:
+  // no OSD, no escalation, and its error is swallowed as echo. Silent death.
   m_aborting = false;
-  Loadfile(m_lastUrl, BuildLoadfileOpts(startPos));
+  if (!Loadfile(m_lastUrl, BuildLoadfileOpts(startPos))) {
+    // Command not sent — also an attempt outcome: otherwise infinite
+    // "Reconnecting N/N" without retry, without fatal, without watchdog.
+    RetryOrFail(0, "loadfile failed", "failed to start playback");
+  }
 }
 
 void MpvBackend::OnHealthTimer(wxTimerEvent &) {
@@ -1430,6 +1513,15 @@ bool MpvBackend::ReadPropAsBool(mpv_handle *mpv, const char *name, bool &out) {
 
 void MpvBackend::AbortLoad() {
   m_aborting = true;
+  m_loadConfirmed = false;
+  // Real stop: interrupts hanging FFmpeg load via interrupt
+  // callback. In retry window the command is not needed: next loadfile
+  // replace unloads the file itself — this is a deliberate decision, not a bug.
+  if (!m_retryTimer.IsRunning() && m_mpv) {
+    m_echoPending = true;
+    const char *cmd[] = {"stop", nullptr};
+    mpv_command(m_mpv, cmd);
+  }
 }
 
 void MpvBackend::ClearStallOsd() {

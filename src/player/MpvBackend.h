@@ -4,6 +4,7 @@
 #include <mpv/client.h>
 
 #include <atomic>
+#include <deque>
 #include <string>
 
 // Пользовательские опции mpv, читаемые из конфига при создании бэкенда.
@@ -152,7 +153,11 @@ private:
   wxTimer m_retryTimer;
   wxTimer m_healthTimer;
   ErrorCallback m_errorCallback;
-  bool m_everPlayed = false;
+  // m_everPlayed removed: only read in RetryOrFail (1286), written in PlayFile/PlayUrl/FILE_LOADED — all removed by fix 1.
+  std::deque<std::string> m_logRing; // mpv log ring for current load attempt
+  double m_lastKnownPos = 0.0;
+  double m_lastKnownDur = 0.0;
+  bool m_echoPending = false; // stop sent, waiting for END_FILE echo
 
   bool m_isRecording = false;
   RecordStateCallback m_recordStateCb;
@@ -175,6 +180,8 @@ private:
                    const std::string &finalMessage);
   bool ClassifyEndFileError(int code) const;
   std::string BuildErrorDescription(int code) const;
+  bool IsFatalNetworkError(std::string &detail) const;
+  void EmitFatal(int errorCode, const std::string &msg);
   void OnRetryTimer(wxTimerEvent &);
   void OnHealthTimer(wxTimerEvent &);
 
