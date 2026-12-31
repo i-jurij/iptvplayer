@@ -192,15 +192,30 @@ void MpvGLCanvas::DrawSpinner() {
   if (w <= 0 || h <= 0)
     return;
 
-  const float radius = 0.04f;
-  const float thickness = 0.006f;
+  // В forceBlack-ветке OnPaint glViewport никто не ставит — вьюпорт
+  // остаётся от последнего DrawFullscreenQuad, и после ресайза/фуллскрина
+  // спиннер рисуется в протухшей системе координат (не по центру,
+  // сплющен). Ставим вьюпорт под текущий размер, в физических пикселях —
+  // той же конвенцией, что и DrawFullscreenQuad.
+  const double dpi = GetDPIScaleFactor();
+  const int physW = int(w * dpi);
+  const int physH = int(h * dpi);
+  glViewport(0, 0, physW, physH);
+
+  // Радиус и толщина — от меньшей стороны окна в физических пикселях:
+  // круг сохраняет размер при смене пропорций окна. В p-единицах шейдера
+  // 1.0 соответствует physW/2 пикселя по обеим осям (uScale = (1, physW/physH)).
+  const int minInt = (physW < physH) ? physW : physH;
+  const float minSide = float(minInt);
+  const float radius = 0.04f * minSide / float(physW);
+  const float thickness = 0.006f * minSide / float(physW);
 
   float angle = m_spinnerAngle * M_PI / 180.0f;
   float progress = fmod(m_spinnerAngle / 120.0f, 1.0f);
   float startAngle = angle;
   float endAngle = angle + progress * 2.0f * M_PI;
 
-  float aspect = (float)w / (float)h;
+  const float aspect = float(physW) / float(physH);
 
   p_glUseProgram(m_spinnerProgram);
   p_glBindVertexArray(m_spinnerVAO);
