@@ -721,6 +721,14 @@ void VideoPanel::SetErrorStatus(const wxString &errorMsg) {
 
 VideoPanel::~VideoPanel() {
   try {
+    // колбэк может прилететь в уничтоженный this (use-after-free).
+    if (m_playerController) {
+      m_playerController->SetStreamInfoCallback(nullptr);
+      m_playerController->SetProgressCallback(nullptr);
+      m_playerController->SetStateCallback(nullptr);
+      m_playerController->SetRecordStateCallback(nullptr);
+      m_playerController->SetErrorCallback(nullptr);
+    }
     // Страховка: основной путь — MainFrame::OnCloseWindow (шаг 19),
     // детерминированный и не зависящий от доступности wxTheApp в деструкторе VideoPanel.
     FlushResumePosition(true);
