@@ -1320,13 +1320,16 @@ void MpvBackend::MaybeResetRetryCount() {
     return;
   if (m_lastPlayingSince > 0.0) {
     const double nowSec = wxGetUTCTimeMillis().GetValue() / 1000.0;
-    if (nowSec - m_lastPlayingSince > m_retryPolicy.stabilityResetSec)
+    if (nowSec - m_lastPlayingSince > m_retryPolicy.stabilityResetSec &&
+        m_lastPlayingSince > m_retryLoopStart)
       m_retryCount = 0;
   }
 }
 
 void MpvBackend::ScheduleRetry(int errorCode, const std::string &reasonText) {
   ++m_retryCount;
+  if (m_retryCount == 1)
+    m_retryLoopStart = wxGetUTCTimeMillis().GetValue() / 1000.0;
   const int shift = std::min<int>(m_retryCount - 1, 4);
   const int delay = std::min<int>(m_retryPolicy.baseDelayMs << shift,
                                   m_retryPolicy.maxDelayMs);

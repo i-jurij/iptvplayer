@@ -136,6 +136,7 @@ private:
   // --- retry engine (stage 1) ---
   RetryPolicy m_retryPolicy;
   int m_retryCount = 0;
+  double m_retryLoopStart = 0.0;
   int m_playEpoch = 0;
   int m_retryEpoch = -1;
   double m_retryStartPos = 0.0;
