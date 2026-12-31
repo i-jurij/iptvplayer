@@ -977,7 +977,6 @@ void VideoPanel::OnPlayerState(wxCommandEvent &evt) {
 void VideoPanel::OnPlaybackError(int code, const std::string &message,
                                  PlaybackErrorSeverity severity,
                                  int attempt, int maxAttempts) {
-  // Q3: лог потока колбэков — видно в логах тестов 1–5
   LOG_WARN("OnPlaybackError: code=%d sev=%d attempt=%d/%d msg=%s",
            code, (int)severity, attempt, maxAttempts, message.c_str());
   if (attempt > 0) {
@@ -987,6 +986,17 @@ void VideoPanel::OnPlaybackError(int code, const std::string &message,
     m_retryMax = maxAttempts;
     m_eofFreezeCount = 0;
     m_eofLastPos = -1.0;
+    // Паттерн загрузки: чёрная заливка + спиннер + forceBlack-таймер.
+    // Успех погасит оба через OnForceBlackTimer (video-params живы),
+    // фатал — через ветку Error, как на холодном старте.
+    MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
+    if (canvas) {
+      canvas->SetForceBlack(true);
+      canvas->ShowSpinner(true);
+    }
+    m_forceBlackActive = true;
+    m_forceBlackTimer.Start(100, wxTIMER_CONTINUOUS);
+
     UpdateUiButtons();
   } else if (attempt < 0) {
     m_errorMessage = wxString::FromUTF8(message.c_str());
