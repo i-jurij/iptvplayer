@@ -261,8 +261,13 @@ bool MpvBackend::PlayFile(const std::string &path, double startPosition) {
   m_retryCount = 0;
   m_retryStartPos = 0.0;
   m_lastPlayingSince = 0.0;
+  if (m_isRecording) {
+    StopRecording(); // смена канала: stream-record глобальна, иначе
+                     // новый канал молча пишет в файл старого
+  }
   m_recordWasActive = false;
-   m_lastUrl = path; // цель для OnRetryTimer: локаль тоже ретраится
+
+  m_lastUrl = path;      // цель для OnRetryTimer: локаль тоже ретраится
   m_aborting = false;    // AbortLoad without retry left flag hanging
   m_lastKnownPos = 0.0;  // previous session cache must not leak into new file
   m_lastKnownDur = 0.0;
@@ -497,6 +502,10 @@ bool MpvBackend::PlayUrl(const std::string &url, double startPosition) {
   m_retryCount = 0;
   m_retryStartPos = 0.0;
   m_lastPlayingSince = 0.0;
+  if (m_isRecording) {
+    StopRecording(); // смена канала: stream-record глобальна, иначе
+                     // новый канал молча пишет в файл старого
+  }
   m_recordWasActive = false;
   m_lastUrl = url;
   m_aborting = false;
