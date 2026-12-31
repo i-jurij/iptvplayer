@@ -597,27 +597,20 @@ void VideoPanel::OnForceBlackTimer(wxTimerEvent &) {
   }
 
   static int wait = 0;
-  auto finishForceBlack = [this]() {
-    MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
-    if (canvas) {
-      canvas->SetForceBlack(false);
-      canvas->ShowSpinner(false);
-      m_forceBlackActive = false;
-      m_forceBlackTimer.Stop();
-      m_isLoading = false;
-      wait = 0;
-      UpdateUiButtons();
-    }
-  };
-
   if (hasVideo) {
     if (++wait >= 3) {
-      finishForceBlack();
+      MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
+      if (canvas) {
+        canvas->SetForceBlack(false);
+        canvas->ShowSpinner(false);
+        m_forceBlackActive = false;
+        m_forceBlackTimer.Stop();
+        m_isLoading = false;
+        wait = 0;
+        UpdateUiButtons();
+      }
     }
   } else {
-    if (m_tempState == TempPlayState::Playing) {
-      finishForceBlack();
-    }
     wait = 0;
   }
 }
