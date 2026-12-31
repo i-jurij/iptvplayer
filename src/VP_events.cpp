@@ -596,8 +596,15 @@ void VideoPanel::OnForceBlackTimer(wxTimerEvent &) {
                w > 0 && h > 0;
   }
 
+  bool hasAudio = false;
+  if (m_playerController) {
+    int64_t audioCount = 0;
+    hasAudio = m_playerController->GetPropertyInt("audio-count", audioCount) &&
+               audioCount > 0;
+  }
+
   static int wait = 0;
-  if (hasVideo) {
+  if (hasVideo || hasAudio) {
     if (++wait >= 3) {
       MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
       if (canvas) {
