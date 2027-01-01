@@ -29,7 +29,7 @@ void VideoPanel::OnPlay(wxCommandEvent &) {
   }
 
   // Если есть временный плейлист — играем выделенный трек
-  if (!m_tempPlaylist.IsEmpty()) {
+  if (!m_tempPlaylist.empty()) {
     long sel = m_tempPlaylistList->GetNextItem(-1, wxLIST_NEXT_ALL,
                                                wxLIST_STATE_SELECTED);
     if (sel != wxNOT_FOUND) {

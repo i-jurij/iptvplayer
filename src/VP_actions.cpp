@@ -135,15 +135,17 @@ void VideoPanel::OpenFile() {
   }
 
   bool isPlaylist = IsPlaylist(path);
-
-  // === Плейлист-файл (m3u/m3u8/pls/xspf) ===
+  // === Плейлист-файл (m3u/m3u8; .pls/.xspf IsPlaylist не ловит —
+  //     они идут ниже как обычные файлы, mpv разбирает их сам) ===
   if (isPlaylist) {
     wxArrayString list;
-    bool ok = LoadPlaylistFile(path, list);
-    if (ok) {
-      LoadAndPlayPlaylist(path);
+    wxArrayString names;
+    if (LoadPlaylistFile(path, list, &names) && !list.IsEmpty()) {
+      PlayLoadedPlaylist(list, names);
       return;
     }
+    // Парсер не справился (пустой/битый/не-UTF8) — фолбек как раньше:
+    // играем файл напрямую, mpv сам распознаёт плейлисты.
   }
 
   // === Обычный файл ===
@@ -671,11 +673,19 @@ void VideoPanel::Stop() {
 
   void VideoPanel::LoadAndPlayPlaylist(const wxString &path) {
     wxArrayString list;
-    if (!LoadPlaylistFile(path, list) || list.IsEmpty())
+    wxArrayString names;
+    if (!LoadPlaylistFile(path, list, &names) || list.IsEmpty())
       return;
+    PlayLoadedPlaylist(list, names);
+  }
+
+  void VideoPanel::PlayLoadedPlaylist(const wxArrayString &list,
+                                      const wxArrayString &names) {
+    if (list.IsEmpty())
+      return; // страховка: контракт «непустой list» не документирован
 
     ClearTempPlaylist();
-    AddToTempPlaylist(list);
+    AddToTempPlaylist(list, names);
     ShowTempPlaylist();
 
     // выделяем первый
@@ -686,7 +696,6 @@ void VideoPanel::Stop() {
     // Помечаем pending запуск из temp playlist и сохраняем индекс 0
     m_pendingTempPlay = true;
     m_pendingTempIndex = 0;
-
     m_tempState = TempPlayState::Loading;
     UpdateUiButtons();
 
@@ -776,7 +785,13 @@ void VideoPanel::Stop() {
     req.path = path;
     req.isUrl = isUrl;
     m_currentTempRequest = req;
-    if (!isUrl) {
+    if (sel >= 0 && sel < (int)m_tempPlaylist.size()) {
+      wxString nm = m_tempPlaylist[sel].name;
+      if (nm.IsEmpty())
+        nm = wxFileName(m_tempPlaylist[sel].path).GetFullName();
+      m_currentName = NormalizeFileNameForDisk(
+          std::string(nm.ToUTF8()), 128, Display);
+    } else if (!isUrl) {
       wxFileName fn(path);
       m_currentName = NormalizeFileNameForDisk(
           std::string(fn.GetFullName().ToUTF8()), 128, Display);
@@ -788,6 +803,17 @@ void VideoPanel::Stop() {
     m_isTempPlaylistPlaying = false;
     m_tempCurrentIndex = -1;
     m_playbackSource = this; // VideoPanel как источник для файлов/URL/recent/dropped
+    // Синхронно обновляем статусы при начале загрузки — чтобы не висело
+    // старое название из предыдущего воспроизведения
+    {
+        wxFrame *frame = dynamic_cast<wxFrame *>(wxGetTopLevelParent(this));
+        if (frame && frame->GetStatusBar()) {
+            frame->SetStatusText(_U("Loading..."), 0);
+            if (!m_currentName.empty()) {
+                frame->SetStatusText(wxString::FromUTF8(m_currentName), 1);
+            }
+        }
+    }
     MpvGLCanvas *canvas = dynamic_cast<MpvGLCanvas *>(m_videoArea);
     if (canvas) {
       canvas->SetForceBlack(true);
@@ -939,10 +965,10 @@ void VideoPanel::Stop() {
     } else {
       AddToTempPlaylist(videoFiles);
       ShowTempPlaylist();
-      if (!m_tempPlaylist.IsEmpty()) {
+      if (!m_tempPlaylist.empty()) {
         m_tempPlaylistList->SetItemState(0, wxLIST_STATE_SELECTED,
                                          wxLIST_STATE_SELECTED);
-        wxString first = m_tempPlaylist[0];
+        wxString first = m_tempPlaylist[0].path;
         m_pendingTempPlay = true;
         m_pendingTempIndex = 0;
         m_tempState = TempPlayState::Loading;
@@ -1041,7 +1067,7 @@ void VideoPanel::RestoreLocalFile(const wxString &path) {
   int idx = -1;
   const wxString key = ResumeKey(path);
   for (size_t i = 0; i < m_tempPlaylist.size(); ++i) {
-    if (ResumeKey(m_tempPlaylist[i]) == key) {
+    if (ResumeKey(m_tempPlaylist[i].path) == key) {
       idx = static_cast<int>(i);
       break;
     }

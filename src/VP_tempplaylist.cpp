@@ -6,7 +6,9 @@
 #include "VP_SvgIcon.h"
 #include "VideoPanel.h"
 
+#include <algorithm>   // std::shuffle/sort/greater/binary_search/lower_bound
 #include <random>
+#include <utility>     // std::move, std::swap
 #include <wx/dir.h>
 #include <wx/filename.h>
 #include <wx/splitter.h>
@@ -14,6 +16,83 @@
 #include <fstream>
 #include <memory>
 #include <sstream>
+
+// Название канала из строки #EXTINF: титул после ПЕРВОЙ запятой вне
+// кавычек (запятые бывают и в атрибутах group-title="A,B", и в самом
+// титуле "Hello, World"), иначе tvg-id="...", иначе — хвост URL.
+static wxString ExtinfName(const wxString &extinfLine, const wxString &url) {
+  const std::string s = extinfLine.ToUTF8().data();
+
+  size_t comma = std::string::npos;
+  bool inQuotes = false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '"')
+      inQuotes = !inQuotes;
+    else if (s[i] == ',' && !inQuotes) {
+      comma = i;
+      break;
+    }
+  }
+
+  wxString name;
+  if (comma != std::string::npos) {
+    name = wxString::FromUTF8(s.substr(comma + 1));
+    name.Trim(true).Trim(false);
+  }
+  if (name.IsEmpty()) { // титла нет — пробуем tvg-id="..."
+    const size_t p = s.find("tvg-id=\"");
+    if (p != std::string::npos) {
+      const size_t e = s.find('"', p + 8);
+      if (e != std::string::npos)
+        name = wxString::FromUTF8(s.substr(p + 8, e - p - 8));
+    }
+  }
+  if (name.IsEmpty())
+    name = wxFileName(url).GetFullName(); // фолбек — хвост ссылки
+  return name;
+}
+
+// Экранирование поля v2-формата: '|' — разделитель, '%' — escape,
+// control-символы — для безопасности любого backend конфига.
+static std::string TempEncField(const std::string &s) {
+  static const char hex[] = "0123456789ABCDEF";
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (unsigned char c : s) {
+    if (c == '%' || c == '|' || c < 0x20 || c == 0x7F) {
+      out += '%';
+      out += hex[c >> 4];
+      out += hex[c & 0x0F];
+    } else {
+      out += (char)c;
+    }
+  }
+  return out;
+}
+
+// Обратное к TempEncField; невалидные последовательности проходят как есть.
+static std::string TempDecField(const std::string &s) {
+  auto h = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  std::string out;
+  out.reserve(s.size());
+  for (size_t i = 0; i < s.size(); ++i) {
+    if (s[i] == '%' && i + 2 < s.size()) {
+      int a = h(s[i + 1]), b = h(s[i + 2]);
+      if (a >= 0 && b >= 0) {
+        out += (char)((a << 4) | b);
+        i += 2;
+        continue;
+      }
+    }
+    out += s[i];
+  }
+  return out;
+}
 
 void VideoPanel::LoadTempPlaylistFromConfig() {
   Application *app = dynamic_cast<Application *>(wxTheApp);
@@ -29,26 +108,51 @@ void VideoPanel::LoadTempPlaylistFromConfig() {
     return;
 
   wxArrayString files;
-  {
+  wxArrayString names;
+
+  if (raw.rfind("v2|", 0) == 0) {
+    // v2: "v2|path1|name1|path2|name2|..."
+    std::vector<std::string> parts;
+    {
+      std::stringstream ss(raw);
+      std::string item;
+      while (std::getline(ss, item, '|'))
+        parts.push_back(std::move(item));
+    }
+    // parts[0] == "v2"; остальные — пары (path, name).
+    // Сирота без имени (ручное редактирование/миграция) → пустое имя.
+    for (size_t i = 1; i < parts.size(); i += 2) {
+      std::string p = TempDecField(parts[i]);
+      if (p.empty())
+        continue;
+      files.Add(wxString::FromUTF8(p));
+      names.Add((i + 1 < parts.size())
+                    ? wxString::FromUTF8(TempDecField(parts[i + 1]))
+                    : wxString());
+    }
+  } else {
+    // backward-compat: старый формат "path1;path2;..." — имён нет.
     std::stringstream ss(raw);
     std::string item;
     while (std::getline(ss, item, ';')) {
-      if (!item.empty())
+      if (!item.empty()) {
         files.Add(wxString::FromUTF8(item));
+        names.Add(wxString()); // пусто → фолбек на хвост URL
+      }
     }
   }
 
   if (files.IsEmpty())
     return;
 
-  AddToTempPlaylist(files);
+  AddToTempPlaylist(files, names);
 
   int idx = cfg->getInt("temp_playlist_index", -1);
   if (idx >= 0 && idx < static_cast<int>(m_tempPlaylist.size())) {
     m_tempCurrentIndex = idx;
   }
 
-  if (!m_tempPlaylist.IsEmpty()) {
+  if (!m_tempPlaylist.empty()) {
     ShowTempPlaylist();
   }
   // восстанавливаем выделение после загрузки
@@ -68,39 +172,58 @@ void VideoPanel::SaveTempPlaylistToConfig() {
   if (!cfg)
     return;
 
-  if (m_tempPlaylist.IsEmpty()) {
+  if (m_tempPlaylist.empty()) {
     cfg->removeSetting("temp_playlist");
     cfg->removeSetting("temp_playlist_index");
     return;
   }
 
-  std::string joined;
-  joined.reserve(m_tempPlaylist.size() * 32);
-
-  for (size_t i = 0; i < m_tempPlaylist.size(); ++i) {
-    std::string utf8 = m_tempPlaylist[i].ToUTF8().data();
-    joined += utf8;
-    if (i + 1 < m_tempPlaylist.size())
-      joined += ";";
+  std::string joined = "v2";
+  for (const auto &e : m_tempPlaylist) {
+    joined += '|';
+    joined += TempEncField(std::string(e.path.ToUTF8().data()));
+    joined += '|';
+    joined += TempEncField(std::string(e.name.ToUTF8().data()));
   }
 
+  // loadSettings() пересоздаёт ВЕСЬ конфиг к дефолтам при файле > 5 MiB.
+  // Гигантский m3u не должен убивать настройки — не персистим его.
+  // Запас 1 MiB до лимита: прочий конфиг — единицы KiB.
+  if (joined.size() > 4u * 1024u * 1024u) {
+    LOG_WARN("SaveTempPlaylistToConfig: playlist too large to persist "
+             "(%lu bytes), skipping",
+             (unsigned long)joined.size());
+    cfg->removeSetting("temp_playlist");
+    cfg->removeSetting("temp_playlist_index");
+    return;
+  }
+
+  // Пишем в память. На диск уйдёт ближайшим saveSettings (запуск трека,
+  // resume, штатный выход: ~VideoPanel -> Save -> ~ConfigManager -> save).
   cfg->setSetting("temp_playlist", joined);
   cfg->setInt("temp_playlist_index", m_tempCurrentIndex);
 }
 
-void VideoPanel::AddToTempPlaylist(const wxArrayString &files) {
-  m_tempPlaylist.Clear();
-  for (const auto &f : files) {
-    m_tempPlaylist.Add(f);
+void VideoPanel::AddToTempPlaylist(const wxArrayString &files,
+                                   const wxArrayString &names) {
+  m_tempPlaylist.clear();
+  m_tempPlaylist.reserve(files.size());
+  for (size_t i = 0; i < files.size(); ++i) {
+    TempEntry e;
+    e.path = files[i];
+    e.name = (i < names.size()) ? names[i] : wxString();
+    m_tempPlaylist.push_back(std::move(e));
   }
 
   // Обновляем отображение списка (без сортировки)
   m_tempPlaylistList->DeleteAllItems();
   for (size_t i = 0; i < m_tempPlaylist.size(); ++i) {
-    wxFileName fn(m_tempPlaylist[i]);
     long idx =
         m_tempPlaylistList->InsertItem(i, wxString::Format("%d", (int)i + 1));
-    m_tempPlaylistList->SetItem(idx, 1, fn.GetFullName());
+    wxString nm = m_tempPlaylist[i].name;
+    if (nm.IsEmpty())
+      nm = wxFileName(m_tempPlaylist[i].path).GetFullName();
+    m_tempPlaylistList->SetItem(idx, 1, nm);
   }
 
   m_tempPlaylistList->SetColumnWidth(1, wxLIST_AUTOSIZE);
@@ -108,26 +231,32 @@ void VideoPanel::AddToTempPlaylist(const wxArrayString &files) {
   m_tempPlaylistList->SetColumnWidth(0, FromDIP(40));
 }
 
-bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out) {
+bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out,
+                                  wxArrayString *outNames) {
   std::ifstream f(ToFsPath(std::string(path.ToUTF8())), std::ios::binary);
   if (!f.is_open())
     return false;
 
   std::string line;
 
-  // --- Удаляем BOM ---
+  // --- Пропускаем UTF-8 BOM, если есть ---
   {
     char bom[3] = {0};
     f.read(bom, 3);
-    if (!(bom[0] == '\xEF' && bom[1] == '\xBB' && bom[2] == '\xBF')) {
-      f.seekg(0); // нет BOM → возвращаемся в начало
-    }
+    const std::streamsize got = f.gcount();
+    // Файл короче 3 байт: read ставит eofbit|failbit, и seekg на потоке
+    // с failbit — no-op (sentry). clear() возвращает поток в рабочее
+    // состояние, чтобы мини-файл дочитался с начала.
+    f.clear();
+    const bool hasBom = got == 3 && bom[0] == '\xEF' && bom[1] == '\xBB' &&
+                        bom[2] == '\xBF';
+    f.seekg(hasBom ? 3 : 0);
   }
 
   wxFileName base(path);
   wxString baseDir = base.GetPath();
 
-  wxString lastExtinf; // сохраняем #EXTINF, если нужно использовать позже
+  wxString lastExtinf; // строка #EXTINF текущего элемента
 
   while (std::getline(f, line)) {
     // Убираем CRLF
@@ -139,9 +268,8 @@ bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out) {
 
     // Комментарии
     if (line[0] == '#') {
-      if (line.rfind("#EXTINF", 0) == 0) {
+      if (line.rfind("#EXTINF", 0) == 0)
         lastExtinf = wxString::FromUTF8(line);
-      }
       continue;
     }
 
@@ -154,6 +282,13 @@ bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out) {
         !w.StartsWith("rtsp://") && !wxFileName(w).IsAbsolute()) {
       wxFileName rel(baseDir, w);
       w = rel.GetFullPath();
+    }
+
+    if (outNames) {
+      // Нет #EXTINF → пустая строка: хелпер сразу даст фолбек на хвост URL.
+      // Саму строку URL в парсер титула НЕ передаём — в URL и именах
+      // файлов бывают запятые.
+      outNames->Add(ExtinfName(lastExtinf, w));
     }
 
     out.Add(w);
@@ -170,7 +305,7 @@ void VideoPanel::PlayNextTempItem() {
   if (!m_isTempPlaylistPlaying)
     return;
 
-  if (m_tempPlaylist.IsEmpty())
+  if (m_tempPlaylist.empty())
     return;
 
   int current = -1;
@@ -180,7 +315,7 @@ void VideoPanel::PlayNextTempItem() {
   else if (m_pendingTempPlay && m_pendingTempIndex >= 0)
     current = m_pendingTempIndex;
   else
-    current = 0;
+    current = -1; // нет текущего → начинаем с начала списка (next = 0)
 
   int next = current + 1;
 
@@ -191,7 +326,7 @@ void VideoPanel::PlayNextTempItem() {
 
   m_tempCurrentIndex = next;
 
-  wxString path = m_tempPlaylist[next];
+  wxString path = m_tempPlaylist[next].path;
 
   m_tempState = TempPlayState::Loading;
   UpdateUiButtons();
@@ -206,49 +341,103 @@ void VideoPanel::PlayNextTempItem() {
 }
 
 void VideoPanel::OnTempPlaylistRemove() {
-  // Собираем все выделенные строки
+  // Собираем все выделенные строки (GetNextItem идёт по возрастанию)
   std::vector<long> toRemove;
   long item = -1;
-
   for (;;) {
     item = m_tempPlaylistList->GetNextItem(item, wxLIST_NEXT_ALL,
-                                           wxLIST_STATE_SELECTED);
+                                         wxLIST_STATE_SELECTED);
     if (item == -1)
       break;
-
     toRemove.push_back(item);
   }
-
   if (toRemove.empty())
     return;
 
+  // Asc-копия для пересчёта индексов; удалять будем по desc.
+  std::vector<long> removedAsc = toRemove;
+  std::sort(removedAsc.begin(), removedAsc.end());
+
+  const int oldSize = (int)m_tempPlaylist.size();
+  const int oldCurrent = m_tempCurrentIndex;
+  const int oldPending = m_pendingTempPlay ? m_pendingTempIndex : -1;
+
+  auto isRemoved = [&removedAsc](long idx) {
+    return std::binary_search(removedAsc.begin(), removedAsc.end(), idx);
+  };
+  // Старый индекс → новый (-1 если элемент удалён). Арифметика по индексам,
+  // не поиск по пути: пути в плейлисте могут повторяться.
+  auto mapIndex = [&removedAsc, &isRemoved](int oldIdx) -> int {
+    if (oldIdx < 0 || isRemoved(oldIdx))
+      return -1;
+    const int below =
+        (int)(std::lower_bound(removedAsc.begin(), removedAsc.end(),
+                               (long)oldIdx) -
+              removedAsc.begin());
+    return oldIdx - below;
+  };
+
+  // Пересчёт ДО удаления, в старых индексах.
+  int newCurrent = mapIndex(oldCurrent);
+  if (oldCurrent >= 0 && newCurrent < 0) {
+    // Текущий трек удалён: ближайший выживший справа, иначе слева.
+    for (int i = oldCurrent + 1; i < oldSize; ++i) {
+      if (!isRemoved(i)) {
+        newCurrent = mapIndex(i);
+        break;
+      }
+    }
+    if (newCurrent < 0) {
+      for (int i = oldCurrent - 1; i >= 0; --i) {
+        if (!isRemoved(i)) {
+          newCurrent = mapIndex(i);
+          break;
+        }
+      }
+    }
+  }
+  // Pending-запуск (Loading): тот же пересчёт — иначе на Playing выделится
+  // чужой трек. Restore-кейс pending = -1 (файл вне плейлиста) не трогаем.
+  const int newPending = mapIndex(oldPending);
+  const bool pendingRemoved =
+      m_pendingTempPlay && oldPending >= 0 && newPending < 0;
+
   // Удаляем с конца, чтобы индексы не смещались
   std::sort(toRemove.begin(), toRemove.end(), std::greater<long>());
-
   for (long idx : toRemove) {
     if (idx >= 0 && idx < (long)m_tempPlaylist.size()) {
-      m_tempPlaylist.RemoveAt(idx);
+      m_tempPlaylist.erase(m_tempPlaylist.begin() + idx);
       m_tempPlaylistList->DeleteItem(idx);
     }
   }
 
   // Если всё удалили → скрываем панель
-  if (m_tempPlaylist.IsEmpty()) {
+  if (m_tempPlaylist.empty()) {
     ClearTempPlaylist();
     return;
   }
-  // 🔥 ДОБАВЛЕНО: пересчитываем индекс после удаления
-  if (m_tempCurrentIndex >= (int)m_tempPlaylist.size())
-    m_tempCurrentIndex = m_tempPlaylist.size() - 1;
+
+  m_tempCurrentIndex = newCurrent;
+  if (m_tempCurrentIndex >= (int)m_tempPlaylist.size()) // страховка
+    m_tempCurrentIndex = (int)m_tempPlaylist.size() - 1;
+
+  if (pendingRemoved) {
+    // Загружающийся трек удалён из списка: доигрывает как одиночный,
+    // автопереход по плейлисту для него отключается.
+    m_pendingTempPlay = false;
+    m_pendingTempIndex = -1;
+  } else if (m_pendingTempPlay) {
+    m_pendingTempIndex = newPending;
+  }
 
   if (m_tempCurrentIndex >= 0) {
     m_tempPlaylistList->SetItemState(m_tempCurrentIndex, wxLIST_STATE_SELECTED,
                                      wxLIST_STATE_SELECTED);
+    m_tempPlaylistList->EnsureVisible(m_tempCurrentIndex);
   }
 
   // Сохраняем изменения
   SaveTempPlaylistToConfig();
-
   m_tempPlaylistList->SetFocus();
 }
 
@@ -262,7 +451,7 @@ void VideoPanel::OnTempPlaylistOpenFolder(wxCommandEvent &) {
   if (sel < 0 || sel >= (int)m_tempPlaylist.size())
     return;
 
-  wxFileName fn(m_tempPlaylist[sel]);
+  wxFileName fn(m_tempPlaylist[sel].path);
   wxString folder = fn.GetPath();
 
   if (!folder.empty())
@@ -282,7 +471,7 @@ void VideoPanel::ShowTempPlaylist() {
 }
 
 void VideoPanel::ClearTempPlaylist() {
-  m_tempPlaylist.Clear();
+  m_tempPlaylist.clear();
 
   if (m_tempPlaylistList)
     m_tempPlaylistList->DeleteAllItems();
@@ -311,7 +500,7 @@ void VideoPanel::OnTempPlaylistListActivate(wxListEvent &evt) {
   if (sel < 0 || sel >= (int)m_tempPlaylist.size())
     return;
 
-  wxString path = m_tempPlaylist[sel];
+  wxString path = m_tempPlaylist[sel].path;
 
   // Помечаем pending запуск из temp playlist и сохраняем индекс
   m_pendingTempPlay = true;
@@ -393,7 +582,7 @@ void VideoPanel::TempPlaylistPlay() {
   if (sel < 0)
     return;
 
-  wxString path = m_tempPlaylist[sel];
+  wxString path = m_tempPlaylist[sel].path;
 
   // Помечаем pending запуск из temp playlist и сохраняем индекс
   m_pendingTempPlay = true;
@@ -453,10 +642,12 @@ void VideoPanel::RefreshTempPlaylistWithoutSorting() {
   m_tempPlaylistList->DeleteAllItems();
 
   for (size_t i = 0; i < m_tempPlaylist.size(); ++i) {
-    wxFileName fn(m_tempPlaylist[i]);
     long idx =
         m_tempPlaylistList->InsertItem(i, wxString::Format("%d", (int)i + 1));
-    m_tempPlaylistList->SetItem(idx, 1, fn.GetFullName());
+    wxString nm = m_tempPlaylist[i].name;
+    if (nm.IsEmpty())
+      nm = wxFileName(m_tempPlaylist[i].path).GetFullName();
+    m_tempPlaylistList->SetItem(idx, 1, nm);
   }
 
   m_tempPlaylistList->SetColumnWidth(1, wxLIST_AUTOSIZE);
@@ -469,7 +660,7 @@ void VideoPanel::RefreshTempPlaylistWithoutSorting() {
     m_tempPlaylistList->SetItemState(m_tempCurrentIndex, wxLIST_STATE_SELECTED,
                                      wxLIST_STATE_SELECTED);
     m_tempPlaylistList->EnsureVisible(m_tempCurrentIndex);
-  } else if (!m_tempPlaylist.IsEmpty()) {
+  } else if (!m_tempPlaylist.empty()) {
     m_tempCurrentIndex = 0;
     m_tempPlaylistList->SetItemState(0, wxLIST_STATE_SELECTED,
                                      wxLIST_STATE_SELECTED);
@@ -615,6 +806,8 @@ void VideoPanel::TempPlaylistRename() {
                                              wxLIST_STATE_SELECTED);
   if (sel < 0)
     return;
+  if (sel >= (long)m_tempPlaylist.size())
+    return;
 
   wxString oldName = m_tempPlaylistList->GetItemText(sel, 1);
 
@@ -623,13 +816,25 @@ void VideoPanel::TempPlaylistRename() {
     return;
 
   wxString newName = dlg.GetValue();
+  newName.Trim(true).Trim(false);
 
-  // Меняем только отображаемое имя, файл на диске не трогаем
-  m_tempPlaylistList->SetItem(sel, 1, newName);
+  // Источник истины — запись в векторе: любая перерисовка
+  // (refresh/shuffle/move/remove) берёт имя отсюда. Файл на диске не трогаем.
+  m_tempPlaylist[sel].name = newName;
+
+  // Пустое имя допустимо: фолбек показываем сразу, а не после refresh.
+  wxString disp = newName;
+  if (disp.IsEmpty())
+    disp = wxFileName(m_tempPlaylist[sel].path).GetFullName();
+  m_tempPlaylistList->SetItem(sel, 1, disp);
+
+  // Пишем в конфиг (в память). На диск уйдёт ближайшим saveSettings
+  // (запуск трека, resume, штатный выход) — как remove/clear.
+  SaveTempPlaylistToConfig();
 }
 
 void VideoPanel::PlayPrevTempItem() {
-  if (!m_isTempPlaylistPlaying || m_tempPlaylist.IsEmpty())
+  if (!m_isTempPlaylistPlaying || m_tempPlaylist.empty())
     return;
 
   // Вычисляем текущий индекс как в PlayNextTempItem
@@ -647,7 +852,7 @@ void VideoPanel::PlayPrevTempItem() {
     return;
 
   m_tempCurrentIndex = prev;
-  wxString path = m_tempPlaylist[prev];
+  wxString path = m_tempPlaylist[prev].path;
 
   m_tempState = TempPlayState::Loading;
   UpdateUiButtons();
@@ -665,14 +870,21 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
   if (m_tempPlaylist.size() < 2)
     return;
 
+  auto findPathIndex = [this](const wxString &p) -> int {
+    for (size_t i = 0; i < m_tempPlaylist.size(); ++i)
+      if (m_tempPlaylist[i].path == p)
+        return (int)i;
+    return -1;
+  };
+
   if (enable) {
     // сохраняем оригинальный порядок
     m_tempPlaylistOriginalOrder = m_tempPlaylist;
-    // 🔥 ДОБАВЛЕНО: сохраняем путь текущего файла перед shuffle
+    // сохраняем путь текущего файла перед shuffle
     wxString currentPath;
     if (m_tempCurrentIndex >= 0 &&
         m_tempCurrentIndex < (int)m_tempPlaylist.size())
-      currentPath = m_tempPlaylist[m_tempCurrentIndex];
+      currentPath = m_tempPlaylist[m_tempCurrentIndex].path;
 
     // современный shuffle
     static std::random_device rd;
@@ -680,10 +892,10 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
     std::shuffle(m_tempPlaylist.begin(), m_tempPlaylist.end(), g);
 
     m_shuffleActive = true;
-    // 🔥 ДОБАВЛЕНО: восстанавливаем текущий индекс после shuffle
+    // восстанавливаем текущий индекс после shuffle
     if (!currentPath.IsEmpty()) {
-      int newIndex = m_tempPlaylist.Index(currentPath);
-      if (newIndex != wxNOT_FOUND)
+      int newIndex = findPathIndex(currentPath);
+      if (newIndex >= 0)
         m_tempCurrentIndex = newIndex;
     }
   } else {
@@ -691,16 +903,16 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
     wxString currentPath;
     if (m_tempCurrentIndex >= 0 &&
         m_tempCurrentIndex < (int)m_tempPlaylist.size())
-      currentPath = m_tempPlaylist[m_tempCurrentIndex];
+      currentPath = m_tempPlaylist[m_tempCurrentIndex].path;
 
-    if (!m_tempPlaylistOriginalOrder.IsEmpty())
+    if (!m_tempPlaylistOriginalOrder.empty())
       m_tempPlaylist = m_tempPlaylistOriginalOrder;
 
     m_shuffleActive = false;
 
     if (!currentPath.IsEmpty()) {
-      int newIndex = m_tempPlaylist.Index(currentPath);
-      if (newIndex != wxNOT_FOUND)
+      int newIndex = findPathIndex(currentPath);
+      if (newIndex >= 0)
         m_tempCurrentIndex = newIndex;
     }
   }

@@ -19,6 +19,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <vector>
 
 struct ProgressInfo;
 
@@ -334,8 +335,10 @@ private:
   bool IsDvdFolder(const wxString &path);
 
   // Временный плейлист
-  wxArrayString m_tempPlaylist;
-  void AddToTempPlaylist(const wxArrayString &files);
+  struct TempEntry { wxString path; wxString name; };
+  std::vector<TempEntry> m_tempPlaylist;
+  void AddToTempPlaylist(const wxArrayString &files,
+                         const wxArrayString &names = {});
   void RefreshTempPlaylistWithoutSorting();
   void ShowTempPlaylist();
 
@@ -408,6 +411,10 @@ private:
   void OpenCatalog();
   void OpenUrl();
   void LoadAndPlayPlaylist(const wxString &path);
+  // Ядро: запускает уже распарсенный плейлист. Общий путь для
+  // LoadAndPlayPlaylist и OpenFile — без двойного парсинга.
+  void PlayLoadedPlaylist(const wxArrayString &list,
+                          const wxArrayString &names);
 
   void Play();
   void Pause();
@@ -419,7 +426,8 @@ private:
 
   void LoadTempPlaylistFromConfig();
   void SaveTempPlaylistToConfig();
-  bool LoadPlaylistFile(const wxString &path, wxArrayString &out);
+  bool LoadPlaylistFile(const wxString &path, wxArrayString &out,
+                        wxArrayString *outNames = nullptr);
   void PlayNextTempItem();
   void OnTempPlaylistListActivate(wxListEvent &evt);
   void TempPlaylistPlay();
@@ -443,7 +451,7 @@ private:
   wxBitmapButton *m_btnClear = nullptr;
 
   bool m_shuffleActive = false;
-  wxArrayString m_tempPlaylistOriginalOrder;
+  std::vector<TempEntry> m_tempPlaylistOriginalOrder;
   void ToggleShuffleTempPlaylist(bool enable);
   void PlayPrevTempItem();
 
