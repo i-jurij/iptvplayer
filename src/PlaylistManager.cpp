@@ -12,6 +12,7 @@
 #include "PlaylistJson.h"
 #include "PlaylistParser.h"
 #include "Utils.h"
+#include "Utils_Fs.h"
 #include "Utils_FsPath.h"
 #include "Utils_Net.h"
 #include "xtream/PlaylistDetector.h"
@@ -48,25 +49,6 @@ static std::string wstringToUtf8(const std::wstring &ws) {
   wxString tmp(ws);
   return std::string(tmp.ToUTF8().data());
 }
-
-#ifdef _WIN32
-// Windows: абсолютный путь → extended-length формат (\\?\...), снимает
-// ограничение MAX_PATH (260) для _wfopen / MoveFileExW / _wremove.
-// Относительный путь и UNC получают соответствующий префикс.
-static std::wstring ToExtendedLengthPath(const std::filesystem::path &p) {
-  std::wstring w = p.wstring();
-  for (auto &c : w)
-    if (c == L'/')
-      c = L'\\';
-  if (w.compare(0, 4, L"\\\\?\\") == 0)
-    return w;
-  if (w.size() >= 2 && w[1] == L':')
-    return L"\\\\?\\" + w;
-  if (w.compare(0, 2, L"\\\\") == 0)
-    return L"\\\\?\\UNC\\" + w.substr(2);
-  return w;
-}
-#endif
 
 static size_t WriteCallback(char *ptr, size_t size, size_t nmemb,
                             void *userdata) {
@@ -1803,126 +1785,6 @@ PlaylistManager::normalizePlaylistTitle(const std::string &rawTitle) const {
     safe = std::string("playlist_") + buf;
   }
   return NormalizeFileNameForDisk(safe);
-}
-
-bool PlaylistManager::atomicWrite(const std::string &path,
-                                  const std::string &data) const {
-  namespace fs = std::filesystem;
-  std::error_code ec;
-
-  fs::path target = ToFsPath(path);
-  fs::path dir = target.parent_path();
-  if (dir.empty())
-    dir = ".";
-
-  fs::create_directories(dir, ec);
-  if (ec) {
-    setLastError(std::string("atomicWrite: create_directories failed: ") +
-                 ec.message());
-    return false;
-  }
-
-#ifdef _WIN32
-  fs::path tmpPath = dir / (target.filename().wstring() + L".tmp." +
-                            std::to_wstring(::GetCurrentProcessId()));
-  std::wstring tmpExt = ToExtendedLengthPath(tmpPath);
-  std::wstring targetExt = ToExtendedLengthPath(target);
-
-  FILE *fp = _wfopen(tmpExt.c_str(), L"wb");
-  if (!fp) {
-    setLastError(
-        std::string("atomicWrite: cannot open temp file for writing: ") +
-        tmpPath.string());
-    return false;
-  }
-
-  size_t written = fwrite(data.data(), 1, data.size(), fp);
-  if (fflush(fp) != 0) {
-    std::fclose(fp);
-    _wremove(tmpExt.c_str());
-    setLastError("atomicWrite: fflush failed");
-    return false;
-  }
-
-  HANDLE h = (HANDLE)_get_osfhandle(_fileno(fp));
-  if (h == INVALID_HANDLE_VALUE) {
-    std::fclose(fp);
-    _wremove(tmpExt.c_str());
-    setLastError("atomicWrite: invalid file handle");
-    return false;
-  }
-  if (!FlushFileBuffers(h)) {
-    std::fclose(fp);
-    _wremove(tmpExt.c_str());
-    setLastError("atomicWrite: FlushFileBuffers failed");
-    return false;
-  }
-
-  std::fclose(fp);
-
-  if (written != data.size()) {
-    _wremove(tmpExt.c_str());
-    setLastError("atomicWrite: failed to write all data to temp file");
-    return false;
-  }
-
-  if (!MoveFileExW(tmpExt.c_str(), targetExt.c_str(),
-                   MOVEFILE_REPLACE_EXISTING)) {
-    _wremove(tmpExt.c_str());
-    setLastError(std::string("atomicWrite: MoveFileExW failed, error=") +
-                 std::to_string(GetLastError()));
-    return false;
-  }
-
-  return true;
-#else
-  std::string tmpl =
-      (dir / (target.filename().string() + ".tmpXXXXXX")).string();
-  std::vector<char> tmplBuf(tmpl.begin(), tmpl.end());
-  tmplBuf.push_back('\0');
-
-  int fd = mkstemp(tmplBuf.data());
-  if (fd == -1) {
-    setLastError(std::string("atomicWrite: mkstemp failed: ") +
-                 ::strerror(errno));
-    return false;
-  }
-
-  const char *buf = data.data();
-  size_t remaining = data.size();
-  while (remaining > 0) {
-    ssize_t w = ::write(fd, buf, remaining);
-    if (w <= 0) {
-      int err = errno;
-      ::close(fd);
-      ::unlink(tmplBuf.data());
-      setLastError(std::string("atomicWrite: write failed: ") +
-                   ::strerror(err));
-      return false;
-    }
-    remaining -= static_cast<size_t>(w);
-    buf += w;
-  }
-
-  if (fsync(fd) != 0) {
-    int err = errno;
-    ::close(fd);
-    ::unlink(tmplBuf.data());
-    setLastError(std::string("atomicWrite: fsync failed: ") + ::strerror(err));
-    return false;
-  }
-
-  ::close(fd);
-
-  if (std::rename(tmplBuf.data(), target.string().c_str()) != 0) {
-    int err = errno;
-    ::unlink(tmplBuf.data());
-    setLastError(std::string("atomicWrite: rename failed: ") + ::strerror(err));
-    return false;
-  }
-
-  return true;
-#endif
 }
 
 std::string PlaylistManager::getLastError() const {

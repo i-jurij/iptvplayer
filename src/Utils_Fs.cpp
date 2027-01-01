@@ -528,3 +528,123 @@ void RegisterLocaleSearchPaths() {
       LOG_DEBUG("Locale search path: %s", p.utf8_str().data());
   }
 }
+
+// ============================================================================
+// Windows: префикс \\?\ для обхода MAX_PATH
+// ============================================================================
+
+#ifdef _WIN32
+static std::wstring ToExtendedLengthPath(const std::filesystem::path &p) {
+  std::wstring w = p.wstring();
+  for (auto &c : w)
+    if (c == L'/')
+      c = L'\\';
+  if (w.compare(0, 4, L"\\\\?\\") == 0)
+    return w;
+  if (w.size() >= 2 && w[1] == L':')
+    return L"\\\\?\\" + w;
+  if (w.compare(0, 2, L"\\\\") == 0)
+    return L"\\\\?\\UNC\\" + w.substr(2);
+  return w;
+}
+#endif
+
+// ============================================================================
+// Атомарная запись файла
+// ============================================================================
+
+bool atomicWrite(const std::string &path, const std::string &data) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+
+  fs::path target = ToFsPath(path);
+  fs::path dir = target.parent_path();
+  if (dir.empty())
+    dir = ".";
+
+  fs::create_directories(dir, ec);
+  if (ec)
+    return false;
+
+#ifdef _WIN32
+  fs::path tmpPath = dir / (target.filename().wstring() + L".tmp." +
+                            std::to_wstring(::GetCurrentProcessId()));
+  std::wstring tmpExt = ToExtendedLengthPath(tmpPath);
+  std::wstring targetExt = ToExtendedLengthPath(target);
+
+  FILE *fp = _wfopen(tmpExt.c_str(), L"wb");
+  if (!fp)
+    return false;
+
+  size_t written = fwrite(data.data(), 1, data.size(), fp);
+  if (fflush(fp) != 0) {
+    std::fclose(fp);
+    _wremove(tmpExt.c_str());
+    return false;
+  }
+
+  HANDLE h = (HANDLE)_get_osfhandle(_fileno(fp));
+  if (h == INVALID_HANDLE_VALUE) {
+    std::fclose(fp);
+    _wremove(tmpExt.c_str());
+    return false;
+  }
+  if (!FlushFileBuffers(h)) {
+    std::fclose(fp);
+    _wremove(tmpExt.c_str());
+    return false;
+  }
+
+  std::fclose(fp);
+
+  if (written != data.size()) {
+    _wremove(tmpExt.c_str());
+    return false;
+  }
+
+  if (!MoveFileExW(tmpExt.c_str(), targetExt.c_str(),
+                   MOVEFILE_REPLACE_EXISTING)) {
+    _wremove(tmpExt.c_str());
+    return false;
+  }
+
+  return true;
+#else
+  std::string tmpl =
+      (dir / (target.filename().string() + ".tmpXXXXXX")).string();
+  std::vector<char> tmplBuf(tmpl.begin(), tmpl.end());
+  tmplBuf.push_back('\0');
+
+  int fd = mkstemp(tmplBuf.data());
+  if (fd == -1)
+    return false;
+
+  const char *buf = data.data();
+  size_t remaining = data.size();
+  while (remaining > 0) {
+    ssize_t w = ::write(fd, buf, remaining);
+    if (w <= 0) {
+      ::close(fd);
+      ::unlink(tmplBuf.data());
+      return false;
+    }
+    remaining -= static_cast<size_t>(w);
+    buf += w;
+  }
+
+  if (fsync(fd) != 0) {
+    ::close(fd);
+    ::unlink(tmplBuf.data());
+    return false;
+  }
+
+  ::close(fd);
+
+  if (std::rename(tmplBuf.data(), target.string().c_str()) != 0) {
+    ::unlink(tmplBuf.data());
+    return false;
+  }
+
+  return true;
+#endif
+}

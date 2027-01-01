@@ -1,4 +1,5 @@
 #include "ConfigManager.h"
+#include "Utils_Fs.h"
 #include "Utils_FsPath.h"
 
 #include <filesystem>
@@ -69,6 +70,7 @@ ErrorCode ConfigManager::createDefaultSettings() {
 }
 
 ErrorCode ConfigManager::loadSettings() {
+  std::lock_guard<std::mutex> lock(m_saveMutex);
   namespace fs = std::filesystem;
 
   try {
@@ -151,16 +153,8 @@ ErrorCode ConfigManager::loadSettings() {
 }
 
 ErrorCode ConfigManager::saveSettings() {
-  if (ensureConfigDirectory() != ErrorCode::OK)
-    return ErrorCode::FileNotFound;
-
+  std::lock_guard<std::mutex> lock(m_saveMutex);
   try {
-    std::ofstream file(ToFsPath(m_configPath));
-    if (!file.is_open()) {
-      setError("Cannot open config file for writing: " + m_configPath);
-      return ErrorCode::FileNotFound;
-    }
-
     rapidjson::Document doc;
     doc.SetObject();
     auto &alloc = doc.GetAllocator();
@@ -177,8 +171,12 @@ ErrorCode ConfigManager::saveSettings() {
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     doc.Accept(writer);
 
-    file << buffer.GetString();
-    file.close();
+    std::string jsonStr(buffer.GetString(), buffer.GetSize());
+
+    if (!atomicWrite(m_configPath, jsonStr)) {
+      setError("atomicWrite failed for config file: " + m_configPath);
+      return ErrorCode::FileNotFound;
+    }
 
     return ErrorCode::OK;
   } catch (const std::exception &e) {
@@ -261,5 +259,4 @@ void ConfigManager::setRecentFiles(const std::vector<std::string> &files) {
   }
 
   m_settings["video_recent"] = joined;
-  saveSettings();
 }

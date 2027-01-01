@@ -30,6 +30,9 @@ std::string NormalizeFileNameForDisk(const std::string &input,
 wxString FindExecutableInPath(const wxString &name);
 bool IsFileExecutable(const wxString &path);
 
+// Атомарная запись файла (temp + rename + fsync)
+bool atomicWrite(const std::string &path, const std::string &data);
+
 // Ресурсы и локали
 wxString getIconPath(const wxString &iconName);
 wxString FindAppDataFile(const wxString &filename);

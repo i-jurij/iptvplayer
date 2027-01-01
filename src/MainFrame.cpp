@@ -291,8 +291,6 @@ MainFrame::~MainFrame() {
       cfg->setSetting("showLogos", m_showLogos ? "true" : "false");
       cfg->setSetting("channels_view_mode", m_startInGrid ? "grid" : "list");
 
-      cfg->saveSettings();
-
       std::vector<wxString> recentWx = m_videoPanel->GetRecentFiles();
 
       std::vector<std::string> recentRaw;
@@ -301,6 +299,7 @@ MainFrame::~MainFrame() {
         recentRaw.push_back(std::string(s.ToUTF8().data()));
 
       cfg->setRecentFiles(recentRaw);
+      cfg->saveSettings();
     }
 
     // Сохранение контекста старта

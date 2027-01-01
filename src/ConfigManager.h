@@ -1,6 +1,7 @@
 #pragma once
 #include "ErrorCode.h"
 
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -39,6 +40,7 @@ public:
 
     std::unordered_map<std::string, std::string> m_settings;
     mutable std::string m_lastError;
+    mutable std::mutex m_saveMutex;
 
     void setError(const std::string& msg);
 

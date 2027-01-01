@@ -318,6 +318,4 @@ private:
 
   ErrorCode loadPlaylistContent(Playlist *playlist);
   bool readFile(const std::string &path, std::string &outContent);
-
-  bool atomicWrite(const std::string &path, const std::string &data) const;
 };
