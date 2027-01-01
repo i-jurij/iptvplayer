@@ -562,7 +562,16 @@ void VideoPanel::Stop() {
   // ============================================================================
 
   bool VideoPanel::IsVideoFile(const wxString &path) {
-    wxString ext = path.AfterLast('.').Lower();
+    // Для URL отрезаем query/fragment: ext должен быть до них.
+    // Локальные пути не трогаем — '?'/'#' в имени файла легальны на Linux.
+    wxString p = path;
+    if (p.Find("://") != wxNOT_FOUND) {
+      int q = p.find('?');
+      if (q != wxNOT_FOUND) p = p.Left(q);
+      q = p.find('#');
+      if (q != wxNOT_FOUND) p = p.Left(q);
+    }
+    wxString ext = p.AfterLast('.').Lower();
 
     static const wxArrayString videoExt = {"mp4", "mkv",  "avi", "mov",
                                            "ts",  "mpeg", "mpg", "webm", "flv", "m2ts", "mts"};
@@ -571,7 +580,15 @@ void VideoPanel::Stop() {
   }
 
   bool VideoPanel::IsPlaylist(const wxString &path) {
-    wxString ext = path.AfterLast('.').Lower();
+    // См. комментарий в IsVideoFile.
+    wxString p = path;
+    if (p.Find("://") != wxNOT_FOUND) {
+      int q = p.find('?');
+      if (q != wxNOT_FOUND) p = p.Left(q);
+      q = p.find('#');
+      if (q != wxNOT_FOUND) p = p.Left(q);
+    }
+    wxString ext = p.AfterLast('.').Lower();
     return ext == "m3u" || ext == "m3u8";
   }
 

@@ -327,10 +327,12 @@ void VideoPanel::OnOpen(wxCommandEvent &) {
     m_openMenu->AppendSubMenu(recentMenu, "Recent");
   }
 
-  // Bind для основных пунктов
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenFile(); }, idOpenFile);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenCatalog(); }, idOpenFolder);
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenUrl(); }, idOpenUrl);
+  // Bind для основных пунктов — на меню, а не на this: обработчики уходят
+  // вместе с меню при следующем OnOpen (иначе копятся в таблице событий
+  // VideoPanel с каждым показом).
+  m_openMenu->Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenFile(); }, idOpenFile);
+  m_openMenu->Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenCatalog(); }, idOpenFolder);
+  m_openMenu->Bind(wxEVT_MENU, [this](wxCommandEvent &) { OpenUrl(); }, idOpenUrl);
 
   // Позиция кнопки в экранных координатах
   wxPoint screenPos = m_btnOpen->ClientToScreen(wxPoint(0, 0));

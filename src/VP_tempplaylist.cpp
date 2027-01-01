@@ -687,11 +687,22 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
         m_tempCurrentIndex = newIndex;
     }
   } else {
-    // восстановление
+    // сохраняем путь текущего трека до восстановления порядка
+    wxString currentPath;
+    if (m_tempCurrentIndex >= 0 &&
+        m_tempCurrentIndex < (int)m_tempPlaylist.size())
+      currentPath = m_tempPlaylist[m_tempCurrentIndex];
+
     if (!m_tempPlaylistOriginalOrder.IsEmpty())
       m_tempPlaylist = m_tempPlaylistOriginalOrder;
 
     m_shuffleActive = false;
+
+    if (!currentPath.IsEmpty()) {
+      int newIndex = m_tempPlaylist.Index(currentPath);
+      if (newIndex != wxNOT_FOUND)
+        m_tempCurrentIndex = newIndex;
+    }
   }
 
   RefreshTempPlaylistWithoutSorting();
