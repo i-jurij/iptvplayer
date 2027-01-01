@@ -16,6 +16,9 @@ public:
   SettingsDialog(MainFrame *parent, ConfigManager *cfg);
 
 private:
+  wxStaticText *MakeNote(wxWindow *parent, const wxString &text);
+  std::vector<wxStaticText *> m_notes;
+
   // Контролы
   wxCheckBox *m_showLogosCheck = nullptr;
   wxCheckBox *m_deleteLogoCacheOnDisableCheck = nullptr;
@@ -26,8 +29,12 @@ private:
   wxSpinCtrl *m_resumeRewindSpin = nullptr;
   wxCheckBox *m_xtreamCatalogAutoupdateCheck = nullptr;
   wxSpinCtrl *m_xtreamCatalogIntervalSpin = nullptr;
-  wxRadioBox *m_xtreamCatalogModeRadio = nullptr;
-  wxRadioBox *m_restoreLastPlaybackRadio = nullptr;
+  wxRadioButton *m_catalogModeParallelRadio = nullptr;
+  wxRadioButton *m_catalogModeSequentialRadio = nullptr;
+  wxRadioButton *m_restoreAutoPlayRadio = nullptr;
+  wxRadioButton *m_restoreAutoPauseRadio = nullptr;
+  wxRadioButton *m_restoreAskRadio = nullptr;
+  wxRadioButton *m_restoreOffRadio = nullptr;
   wxButton *m_clearXtreamCacheBtn = nullptr;
   wxStaticText *m_xtreamCacheSizeLabel = nullptr;
 
@@ -36,6 +43,8 @@ private:
   wxSpinCtrl *m_retryLiveSpin = nullptr;
   wxSpinCtrl *m_retryVodSpin = nullptr;
   wxSpinCtrl *m_eofSlackSpin = nullptr;
+  wxSpinCtrl *m_localRetrySpin = nullptr; // playback_retry_max_local
+  wxSpinCtrl *m_localStallSpin = nullptr; // playback_stall_timeout_local_sec
 
   // Ссылки
   ConfigManager *m_config = nullptr;

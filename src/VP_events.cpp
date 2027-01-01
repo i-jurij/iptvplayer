@@ -314,12 +314,6 @@ void VideoPanel::OnOpen(wxCommandEvent &) {
   m_openMenu->Append(idOpenFile, _U("Open File…"));
   m_openMenu->Append(idOpenFolder, _U("Open Folder…"));
   m_openMenu->Append(idOpenUrl, _U("Open URL…"));
-  // TODO: перенести в страницу настроек, когда она появится.
-  int idRecovery = wxWindow::NewControlId();
-  m_openMenu->AppendSeparator();
-  m_openMenu->Append(idRecovery, _U("Playback recovery…"));
-  Bind(wxEVT_MENU, [this](wxCommandEvent &) { EditPlaybackRecoverySettings(); },
-       idRecovery);
   m_openMenu->AppendSeparator();
 
   // MRU (Recent)

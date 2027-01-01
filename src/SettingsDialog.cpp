@@ -31,8 +31,7 @@
 
 SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     : wxDialog(parent, wxID_ANY, _U("Settings"), wxDefaultPosition,
-               wxDefaultSize,
-               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+               wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
       m_config(cfg), m_mainFrame(parent) {
   const wxSize basePadDLU(6, 6);
   const wxSize innerPadDLU(5, 5);
@@ -47,30 +46,21 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
 
   wxBoxSizer *contentSizer = new wxBoxSizer(wxVERTICAL);
 
-  wxStaticText *thumbHint = nullptr;
-  wxStaticText *cacheNote = nullptr;
-  wxStaticText *logoNote = nullptr;
-
   // -------------------------
   // Block 1: User interface — Logo Options
   // -------------------------
   {
-    wxStaticBox *logoBox =
-        new wxStaticBox(scrolled, wxID_ANY, _U("User interface — Logo Options"));
+    wxStaticBox *logoBox = new wxStaticBox(scrolled, wxID_ANY,
+                                           _U("User interface — Logo Options"));
     wxStaticBoxSizer *logoBoxSizer = new wxStaticBoxSizer(logoBox, wxVERTICAL);
 
-    thumbHint =
-        new wxStaticText(logoBox, wxID_ANY,
-                         _U("Note: this feature may use significant memory."));
-    wxFont hintFont = thumbHint->GetFont();
-    hintFont.SetPointSize(hintFont.GetPointSize() - 1);
-    thumbHint->SetFont(hintFont);
-    thumbHint->SetForegroundColour(*wxLIGHT_GREY);
-    logoBoxSizer->Add(thumbHint, 0, wxALL | wxEXPAND, INNER_PAD);
+    logoBoxSizer->Add(
+        MakeNote(logoBox, _U("Note: this feature may use significant memory.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
 
     bool showLogos = (m_config->getSetting("showLogos", "false") == "true");
-    m_showLogosCheck = new wxCheckBox(
-        logoBox, wxID_ANY, _U("Show channel and poster logos"));
+    m_showLogosCheck =
+        new wxCheckBox(logoBox, wxID_ANY, _U("Show channel and poster logos"));
     m_showLogosCheck->SetValue(showLogos);
     logoBoxSizer->Add(m_showLogosCheck, 0, wxLEFT | wxRIGHT | wxBOTTOM,
                       INNER_PAD / 2);
@@ -95,11 +85,10 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     wxStaticBoxSizer *actionsSizer =
         new wxStaticBoxSizer(actionsBox, wxVERTICAL);
 
-    cacheNote = new wxStaticText(actionsBox, wxID_ANY,
-                                 _U("Disk cache removes stored icon files; RAM "
-                                    "cache clears loaded images."));
-    cacheNote->SetForegroundColour(*wxLIGHT_GREY);
-    actionsSizer->Add(cacheNote, 0, wxALL | wxEXPAND, INNER_PAD);
+    actionsSizer->Add(
+        MakeNote(actionsBox, _U("Disk cache removes stored icon files; RAM "
+                                "cache clears loaded images.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
 
     m_deleteDiskCacheBtn =
         new wxButton(actionsBox, wxID_ANY, _U("Delete disk cache"));
@@ -111,11 +100,12 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     actionsSizer->Add(m_deleteRamCacheBtn, 0,
                       wxLEFT | wxRIGHT | wxBOTTOM | wxALIGN_LEFT, INNER_PAD);
 
-    logoNote = new wxStaticText(
-        actionsBox, wxID_ANY,
-        _U("Use this to force re-download of logos that previously failed."));
-    logoNote->SetForegroundColour(*wxLIGHT_GREY);
-    actionsSizer->Add(logoNote, 0, wxALL | wxEXPAND, INNER_PAD);
+    // Подсказка к конкретной кнопке — остаётся при ней, не выносится наверх.
+    actionsSizer->Add(
+        MakeNote(actionsBox,
+                 _U("Use this to force re-download of logos that previously "
+                    "failed.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
 
     m_reloadMissingLogosBtn =
         new wxButton(actionsBox, wxID_ANY, _U("Reload missing logos"));
@@ -129,29 +119,23 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
   // Block 3: Xtream
   // -------------------------
   {
-    wxStaticBox *xtreamBox =
-        new wxStaticBox(scrolled, wxID_ANY, _U("Xtream"));
-    wxStaticBoxSizer *xtreamSizer =
-        new wxStaticBoxSizer(xtreamBox, wxVERTICAL);
+    wxStaticBox *xtreamBox = new wxStaticBox(scrolled, wxID_ANY, _U("Xtream"));
+    wxStaticBoxSizer *xtreamSizer = new wxStaticBoxSizer(xtreamBox, wxVERTICAL);
 
-    wxStaticText *note = new wxStaticText(
-        xtreamBox, wxID_ANY,
-        _U("Playback resume and cache management for Xtream playlists."));
-    wxFont noteFont = note->GetFont();
-    noteFont.SetPointSize(noteFont.GetPointSize() - 1);
-    note->SetFont(noteFont);
-    note->SetForegroundColour(*wxLIGHT_GREY);
-    xtreamSizer->Add(note, 0, wxALL | wxEXPAND, INNER_PAD);
+    xtreamSizer->Add(
+        MakeNote(xtreamBox,
+                 _U("Playback resume and cache management for Xtream "
+                    "playlists.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
 
     wxFlexGridSizer *grid = new wxFlexGridSizer(2, FromDIP(5), FromDIP(10));
 
     grid->Add(
-        new wxStaticText(xtreamBox, wxID_ANY,
-                         _U("Mark as watched at (%):")),
-        0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+        new wxStaticText(xtreamBox, wxID_ANY, _U("Mark as watched at (%):")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_resumeCompleteSpin =
-        new wxSpinCtrl(xtreamBox, wxID_ANY, wxEmptyString,
-                       wxDefaultPosition, wxSize(FromDIP(120), -1));
+        new wxSpinCtrl(xtreamBox, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                       wxSize(FromDIP(120), -1));
     m_resumeCompleteSpin->SetRange(80, 100);
     m_resumeCompleteSpin->SetValue(95);
     m_resumeCompleteSpin->SetToolTip(
@@ -159,13 +143,12 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
            "reached. Range 80-100. Default 95."));
     grid->Add(m_resumeCompleteSpin, 0, wxALIGN_LEFT);
 
-    grid->Add(
-        new wxStaticText(xtreamBox, wxID_ANY,
-                         _U("Rewind before resume (sec):")),
-        0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    grid->Add(new wxStaticText(xtreamBox, wxID_ANY,
+                               _U("Rewind before resume (sec):")),
+              0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_resumeRewindSpin =
-        new wxSpinCtrl(xtreamBox, wxID_ANY, wxEmptyString,
-                       wxDefaultPosition, wxSize(FromDIP(120), -1));
+        new wxSpinCtrl(xtreamBox, wxID_ANY, wxEmptyString, wxDefaultPosition,
+                       wxSize(FromDIP(120), -1));
     m_resumeRewindSpin->SetRange(5, 30);
     m_resumeRewindSpin->SetValue(15);
     m_resumeRewindSpin->SetToolTip(
@@ -183,8 +166,8 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     }
 
     // 9.8: catalog auto-update.
-    m_xtreamCatalogAutoupdateCheck = new wxCheckBox(
-        xtreamBox, wxID_ANY, _U("Auto-update catalog"));
+    m_xtreamCatalogAutoupdateCheck =
+        new wxCheckBox(xtreamBox, wxID_ANY, _U("Auto-update catalog"));
     m_xtreamCatalogAutoupdateCheck->SetToolTip(
         _U("Periodically refresh Live / VOD / Series catalogs in background."));
     if (m_config) {
@@ -196,10 +179,9 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
 
     wxFlexGridSizer *catalogGrid =
         new wxFlexGridSizer(2, FromDIP(5), FromDIP(10));
-    catalogGrid->Add(
-        new wxStaticText(xtreamBox, wxID_ANY,
-                         _U("Catalog update interval (hours):")),
-        0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    catalogGrid->Add(new wxStaticText(xtreamBox, wxID_ANY,
+                                      _U("Catalog update interval (hours):")),
+                     0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_xtreamCatalogIntervalSpin =
         new wxSpinCtrl(xtreamBox, wxID_ANY, wxEmptyString, wxDefaultPosition,
                        wxSize(FromDIP(120), -1));
@@ -212,29 +194,39 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     catalogGrid->Add(m_xtreamCatalogIntervalSpin, 0, wxALIGN_LEFT);
     xtreamSizer->Add(catalogGrid, 0, wxEXPAND | wxALL, INNER_PAD);
 
-    wxArrayString modeChoices;
-    modeChoices.Add(_U("Parallel (Live + VOD + Series simultaneously)"));
-    modeChoices.Add(_U("Sequential (Live → VOD → Series)"));
-    m_xtreamCatalogModeRadio = new wxRadioBox(
-        xtreamBox, wxID_ANY, _U("Catalog update mode"), wxDefaultPosition,
-        wxDefaultSize, modeChoices, 1, wxRA_SPECIFY_ROWS);
-    if (m_config) {
-      const std::string mode =
-          m_config->getSetting("xtream_catalog_update_mode", "parallel");
-      m_xtreamCatalogModeRadio->SetSelection(mode == "sequential" ? 1 : 0);
-    }
-    xtreamSizer->Add(m_xtreamCatalogModeRadio, 0,
-                     wxLEFT | wxRIGHT | wxBOTTOM, INNER_PAD);
+    xtreamSizer->Add(
+        new wxStaticText(xtreamBox, wxID_ANY, _U("Catalog update mode")), 0,
+        wxLEFT | wxRIGHT | wxTOP, INNER_PAD);
 
+    const std::string catMode =
+        m_config
+            ? m_config->getSetting("xtream_catalog_update_mode", "parallel")
+            : "parallel";
+    m_catalogModeParallelRadio =
+        new wxRadioButton(xtreamBox, wxID_ANY,
+                          _U("Parallel (Live + VOD + Series simultaneously)"),
+                          wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+    m_catalogModeParallelRadio->SetValue(catMode != "sequential");
+    xtreamSizer->Add(m_catalogModeParallelRadio, 0, wxRIGHT | wxTOP,
+                     INNER_PAD / 2);
+
+    m_catalogModeSequentialRadio = new wxRadioButton(
+        xtreamBox, wxID_ANY, _U("Sequential (Live → VOD → Series)"));
+    m_catalogModeSequentialRadio->SetValue(catMode == "sequential");
+    xtreamSizer->Add(m_catalogModeSequentialRadio, 0,
+                     wxRIGHT | wxBOTTOM, INNER_PAD);
+
+    // Динамическая метка статуса: шрифт -1 pt, цвет — из темы
+    // (зашитый *wxLIGHT_GREY снят). В m_notes не входит —
+    // текст меняется через SetLabel, Wrap не нужен.
     m_xtreamCacheSizeLabel = new wxStaticText(xtreamBox, wxID_ANY, "");
     {
       wxFont f = m_xtreamCacheSizeLabel->GetFont();
       f.SetPointSize(f.GetPointSize() - 1);
       m_xtreamCacheSizeLabel->SetFont(f);
-      m_xtreamCacheSizeLabel->SetForegroundColour(*wxLIGHT_GREY);
     }
-    xtreamSizer->Add(m_xtreamCacheSizeLabel, 0,
-                     wxLEFT | wxRIGHT | wxBOTTOM, INNER_PAD);
+    xtreamSizer->Add(m_xtreamCacheSizeLabel, 0, wxALL,
+                     INNER_PAD);
     UpdateXtreamCacheSizeLabel();
 
     m_clearXtreamCacheBtn =
@@ -253,50 +245,54 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
   // Block: Restore last playback
   // -------------------------
   {
-    wxStaticBox *box = new wxStaticBox(
-        scrolled, wxID_ANY, _U("Restore last playback"));
+    wxStaticBox *box =
+        new wxStaticBox(scrolled, wxID_ANY, _U("Restore last playback"));
     wxStaticBoxSizer *boxSizer = new wxStaticBoxSizer(box, wxVERTICAL);
 
-    wxArrayString choices;
-    choices.Add(_U("Play automatically"));
-    choices.Add(_U("Load paused"));
-    choices.Add(_U("Ask"));
-    choices.Add(_U("Do not restore"));
+    boxSizer->Add(
+        MakeNote(box,
+                 _U("Applies when the Video tab is opened. Playback resumes "
+                    "from the saved position. For live channels pausing "
+                    "drifts away from the live edge.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
 
-    m_restoreLastPlaybackRadio = new wxRadioBox(
-        box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-        choices, 1, wxRA_SPECIFY_ROWS);
+    const std::string mode =
+        m_config ? m_config->getSetting("restore_last_playback_mode", "ask")
+                 : "ask";
+    m_restoreAutoPlayRadio =
+        new wxRadioButton(box, wxID_ANY, _U("Play automatically"),
+                          wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+    m_restoreAutoPlayRadio->SetValue(mode == "auto_play");
+    boxSizer->Add(m_restoreAutoPlayRadio, 0, wxTOP, FromDIP(2));
 
-    const std::string mode = m_config
-        ? m_config->getSetting("restore_last_playback_mode", "ask")
-        : "ask";
-    int sel = 2;
-    if (mode == "auto_play") sel = 0;
-    else if (mode == "auto_pause") sel = 1;
-    else if (mode == "off") sel = 3;
-    m_restoreLastPlaybackRadio->SetSelection(sel);
-    boxSizer->Add(m_restoreLastPlaybackRadio, 0, wxEXPAND | wxALL, INNER_PAD);
+    m_restoreAutoPauseRadio =
+        new wxRadioButton(box, wxID_ANY, _U("Load paused"));
+    m_restoreAutoPauseRadio->SetValue(mode == "auto_pause");
+    boxSizer->Add(m_restoreAutoPauseRadio, 0, wxTOP, FromDIP(2));
 
-    wxStaticText *hint = new wxStaticText(
-        box, wxID_ANY,
-        _U("Applies when the Video tab is opened. Playback resumes from the "
-           "saved position. For live channels pausing drifts away from the "
-           "live edge."));
-    wxFont hf = hint->GetFont();
-    hf.SetPointSize(hf.GetPointSize() - 1);
-    hint->SetFont(hf);
-    hint->SetForegroundColour(*wxLIGHT_GREY);
-    boxSizer->Add(hint, 0, wxALL | wxEXPAND, INNER_PAD);
+    m_restoreAskRadio = new wxRadioButton(box, wxID_ANY, _U("Ask"));
+    m_restoreAskRadio->SetValue(mode == "ask");
+    boxSizer->Add(m_restoreAskRadio, 0, wxTOP, FromDIP(2));
+
+    m_restoreOffRadio = new wxRadioButton(box, wxID_ANY, _U("Do not restore"));
+    m_restoreOffRadio->SetValue(mode == "off");
+    boxSizer->Add(m_restoreOffRadio, 0, wxRIGHT | wxBOTTOM, INNER_PAD);
 
     contentSizer->Add(boxSizer, 0, wxEXPAND | wxALL, PAD);
   }
 
   // --- Playback — Network & Retry (этап 2) ---
   {
-    wxStaticBox *playbackStatic = new wxStaticBox(
-        scrolled, wxID_ANY, _U("Playback — Network & Retry"));
+    wxStaticBox *playbackStatic =
+        new wxStaticBox(scrolled, wxID_ANY, _U("Playback — Network & Retry"));
     wxStaticBoxSizer *playbackSizer =
         new wxStaticBoxSizer(playbackStatic, wxVERTICAL);
+
+    playbackSizer->Add(
+        MakeNote(playbackStatic,
+                 _U("Applies to the next playback, not to the current one.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
+
     wxFlexGridSizer *playbackGrid =
         new wxFlexGridSizer(2, FromDIP(5), FromDIP(10));
 
@@ -306,36 +302,36 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     m_netTimeoutLiveSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
     m_netTimeoutLiveSpin->SetRange(2, 60);
     m_netTimeoutLiveSpin->SetValue(8);
-    m_netTimeoutLiveSpin->SetToolTip(_U(
-        "Connection/data timeout for live streams (HLS, radio, channels). "
-        "Range 2-60. Default 8."));
+    m_netTimeoutLiveSpin->SetToolTip(
+        _U("Connection/data timeout for live streams (HLS, radio, channels). "
+           "Range 2-60. Default 8."));
     playbackGrid->Add(m_netTimeoutLiveSpin, 0, wxEXPAND);
 
-    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
-                                       _U("Video timeout (s)")),
-                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    playbackGrid->Add(
+        new wxStaticText(playbackStatic, wxID_ANY, _U("Video timeout (s)")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_netTimeoutVodSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
     m_netTimeoutVodSpin->SetRange(5, 120);
     m_netTimeoutVodSpin->SetValue(15);
-    m_netTimeoutVodSpin->SetToolTip(_U(
-        "Connection/data timeout for video files and network videos. "
-        "Range 5-120. Default 15."));
+    m_netTimeoutVodSpin->SetToolTip(
+        _U("Connection/data timeout for video files and network videos. "
+           "Range 5-120. Default 15."));
     playbackGrid->Add(m_netTimeoutVodSpin, 0, wxEXPAND);
 
-    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
-                                       _U("Live load retries")),
-                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    playbackGrid->Add(
+        new wxStaticText(playbackStatic, wxID_ANY, _U("Live load retries")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_retryLiveSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
     m_retryLiveSpin->SetRange(0, 8);
     m_retryLiveSpin->SetValue(3);
-    m_retryLiveSpin->SetToolTip(_U(
-        "How many times to reconnect to a live stream before showing an "
-        "error. 0 = show error immediately. Range 0-8. Default 3."));
+    m_retryLiveSpin->SetToolTip(
+        _U("How many times to reconnect to a live stream before showing an "
+           "error. 0 = show error immediately. Range 0-8. Default 3."));
     playbackGrid->Add(m_retryLiveSpin, 0, wxEXPAND);
 
-    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
-                                       _U("Video load retries")),
-                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    playbackGrid->Add(
+        new wxStaticText(playbackStatic, wxID_ANY, _U("Video load retries")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_retryVodSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
     m_retryVodSpin->SetRange(0, 8);
     m_retryVodSpin->SetValue(2);
@@ -344,26 +340,65 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
         "showing an error. 0 = show error immediately. Range 0-8. Default 2."));
     playbackGrid->Add(m_retryVodSpin, 0, wxEXPAND);
 
-    playbackGrid->Add(new wxStaticText(playbackStatic, wxID_ANY,
-                                       _U("EOF slack (s)")),
-                      0, wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    playbackGrid->Add(
+        new wxStaticText(playbackStatic, wxID_ANY, _U("EOF slack (s)")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
     m_eofSlackSpin = new wxSpinCtrl(playbackStatic, wxID_ANY);
     m_eofSlackSpin->SetRange(0, 30);
     m_eofSlackSpin->SetValue(5);
-    m_eofSlackSpin->SetToolTip(_U(
-        "Retry from saved position if a network video stops more than this "
-        "many seconds before its expected end (server closed the connection "
-        "without an error). 0 disables the check. Range 0-30. Default 5."));
+    m_eofSlackSpin->SetToolTip(
+        _U("Retry from saved position if a network video stops more than this "
+           "many seconds before its expected end (server closed the connection "
+           "without an error). 0 disables the check. Range 0-30. Default 5."));
     playbackGrid->Add(m_eofSlackSpin, 0, wxEXPAND);
 
     playbackSizer->Add(playbackGrid, 0, wxEXPAND | wxALL, INNER_PAD);
 
-    wxStaticText *playbackNote = new wxStaticText(
-        playbackStatic, wxID_ANY,
-        _U("Applies to the next playback, not to the current one."));
-    playbackSizer->Add(playbackNote, 0, wxALL, INNER_PAD);
-
     contentSizer->Add(playbackSizer, 0, wxEXPAND | wxALL, PAD);
+  }
+
+  // --- Playback — Local files (этап 12) ---
+  // (сверить с фактическим текстом в файле: в присланном срезе блока нет,
+  // вписан по правке этапа 12)
+  {
+    wxStaticBox *localStatic =
+        new wxStaticBox(scrolled, wxID_ANY, _U("Playback — Local files"));
+    wxStaticBoxSizer *localSizer =
+        new wxStaticBoxSizer(localStatic, wxVERTICAL);
+
+    localSizer->Add(
+        MakeNote(localStatic,
+                 _U("Applies to the next playback, not to the current one.")),
+        0, wxALL | wxEXPAND, INNER_PAD);
+
+    wxFlexGridSizer *localGrid =
+        new wxFlexGridSizer(2, FromDIP(5), FromDIP(10));
+
+    localGrid->Add(
+        new wxStaticText(localStatic, wxID_ANY, _U("Local load retries")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_localRetrySpin = new wxSpinCtrl(localStatic, wxID_ANY);
+    m_localRetrySpin->SetRange(0, 10);
+    m_localRetrySpin->SetValue(1);
+    m_localRetrySpin->SetToolTip(
+        _U("How many times to retry loading a local file before showing an "
+           "error. 0 = show error immediately. Range 0-10. Default 1."));
+    localGrid->Add(m_localRetrySpin, 0, wxEXPAND);
+
+    localGrid->Add(
+        new wxStaticText(localStatic, wxID_ANY, _U("Stall timeout (s)")), 0,
+        wxALIGN_CENTER_VERTICAL | wxRIGHT, INNER_PAD);
+    m_localStallSpin = new wxSpinCtrl(localStatic, wxID_ANY);
+    m_localStallSpin->SetRange(0, 300);
+    m_localStallSpin->SetValue(30);
+    m_localStallSpin->SetToolTip(
+        _U("Retry a stalled or frozen local file after this many seconds. "
+           "0 = OSD notification only, no retries. Range 0-300. Default 30."));
+    localGrid->Add(m_localStallSpin, 0, wxEXPAND);
+
+    localSizer->Add(localGrid, 0, wxEXPAND | wxALL, INNER_PAD);
+
+    contentSizer->Add(localSizer, 0, wxEXPAND | wxALL, PAD);
   }
 
   if (m_config) {
@@ -371,12 +406,12 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
         m_config->getInt("playback_net_timeout_live_sec", 8));
     m_netTimeoutVodSpin->SetValue(
         m_config->getInt("playback_net_timeout_vod_sec", 15));
-    m_retryLiveSpin->SetValue(
-        m_config->getInt("playback_retry_max_live", 3));
-    m_retryVodSpin->SetValue(
-        m_config->getInt("playback_retry_max_vod", 2));
-    m_eofSlackSpin->SetValue(
-        m_config->getInt("playback_eof_slack_sec", 5));
+    m_retryLiveSpin->SetValue(m_config->getInt("playback_retry_max_live", 3));
+    m_retryVodSpin->SetValue(m_config->getInt("playback_retry_max_vod", 2));
+    m_eofSlackSpin->SetValue(m_config->getInt("playback_eof_slack_sec", 5));
+    m_localRetrySpin->SetValue(m_config->getInt("playback_retry_max_local", 1));
+    m_localStallSpin->SetValue(
+        m_config->getInt("playback_stall_timeout_local_sec", 30));
   }
 
   contentSizer->AddStretchSpacer(1);
@@ -431,12 +466,8 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
   if (availW < 80)
     availW = 80;
 
-  if (thumbHint)
-    thumbHint->Wrap(availW);
-  if (cacheNote)
-    cacheNote->Wrap(availW);
-  if (logoNote)
-    logoNote->Wrap(availW);
+  for (wxStaticText *note : m_notes)
+    note->Wrap(availW);
 
   contentSizer->Layout();
   scrolled->FitInside();
@@ -482,8 +513,19 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
   m_reloadMissingLogosBtn->Bind(wxEVT_BUTTON,
                                 &SettingsDialog::OnReloadMissingLogos, this);
 
-  m_clearXtreamCacheBtn->Bind(wxEVT_BUTTON,
-                              &SettingsDialog::OnClearXtreamCache, this);
+  m_clearXtreamCacheBtn->Bind(wxEVT_BUTTON, &SettingsDialog::OnClearXtreamCache,
+                              this);
+}
+
+wxStaticText *SettingsDialog::MakeNote(wxWindow *parent, const wxString &text) {
+  wxStaticText *note = new wxStaticText(parent, wxID_ANY, text);
+  wxFont f = note->GetFont();
+  f.SetPointSize(f.GetPointSize() - 1);
+  note->SetFont(f);
+  // Цвет не назначаем: наследуется из темы, читается и в светлой,
+  // и в тёмной без зашитых констант.
+  m_notes.push_back(note);
+  return note;
 }
 
 void SettingsDialog::OnApply(wxCommandEvent &WXUNUSED(event)) {
@@ -520,8 +562,20 @@ void SettingsDialog::RestoreDefaults() {
     m_retryVodSpin->SetValue(2);
   if (m_eofSlackSpin)
     m_eofSlackSpin->SetValue(5);
-  if (m_restoreLastPlaybackRadio)
-    m_restoreLastPlaybackRadio->SetSelection(2);
+  if (m_localRetrySpin)
+    m_localRetrySpin->SetValue(1);
+  if (m_localStallSpin)
+    m_localStallSpin->SetValue(30);
+  if (m_catalogModeParallelRadio)
+    m_catalogModeParallelRadio->SetValue(true);
+  if (m_restoreAutoPlayRadio)
+    m_restoreAutoPlayRadio->SetValue(false);
+  if (m_restoreAutoPauseRadio)
+    m_restoreAutoPauseRadio->SetValue(false);
+  if (m_restoreAskRadio)
+    m_restoreAskRadio->SetValue(true);
+  if (m_restoreOffRadio)
+    m_restoreOffRadio->SetValue(false);
 }
 
 void SettingsDialog::OnRestoreDefaults(wxCommandEvent &WXUNUSED(event)) {
@@ -585,18 +639,20 @@ void SettingsDialog::ApplySettings(bool saveConfig) {
     if (m_xtreamCatalogIntervalSpin)
       m_config->setInt("xtream_catalog_interval_hours",
                        m_xtreamCatalogIntervalSpin->GetValue());
-    if (m_xtreamCatalogModeRadio)
+    if (m_catalogModeParallelRadio)
       m_config->setSetting(
           "xtream_catalog_update_mode",
-          m_xtreamCatalogModeRadio->GetSelection() == 1 ? "sequential"
-                                                        : "parallel");
+          m_catalogModeSequentialRadio->GetValue() ? "sequential"
+                                                   : "parallel");
 
-    if (m_restoreLastPlaybackRadio) {
-      const int sel = m_restoreLastPlaybackRadio->GetSelection();
+    if (m_restoreAutoPlayRadio) {
       std::string mode = "ask";
-      if (sel == 0) mode = "auto_play";
-      else if (sel == 1) mode = "auto_pause";
-      else if (sel == 3) mode = "off";
+      if (m_restoreAutoPlayRadio->GetValue())
+        mode = "auto_play";
+      else if (m_restoreAutoPauseRadio->GetValue())
+        mode = "auto_pause";
+      else if (m_restoreOffRadio->GetValue())
+        mode = "off";
       m_config->setSetting("restore_last_playback_mode", mode);
       if (mode == "off")
         m_config->setSetting("last_playback_source", "");
@@ -616,6 +672,12 @@ void SettingsDialog::ApplySettings(bool saveConfig) {
     if (m_eofSlackSpin)
       m_config->setInt("playback_eof_slack_sec",
                        m_eofSlackSpin->GetValue());
+    if (m_localRetrySpin)
+      m_config->setInt("playback_retry_max_local",
+                       m_localRetrySpin->GetValue());
+    if (m_localStallSpin)
+      m_config->setInt("playback_stall_timeout_local_sec",
+                       m_localStallSpin->GetValue());
     m_config->saveSettings();
     m_mainFrame->SetStatusText(_U("Settings saved."), 0);
 

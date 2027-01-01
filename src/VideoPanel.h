@@ -156,7 +156,6 @@ public:
   void ResetMpvPropertyToDefault(const char *name);
    void SetNetworkCacheMB(int mb);
    void ResetNetworkCacheToDefault();
-   bool EditPlaybackRecoverySettings();
 
 private:
   StreamInfo m_lastStreamInfoData;
