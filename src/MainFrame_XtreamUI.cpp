@@ -699,14 +699,30 @@ void MainFrame::HandleMoviesPageChanged(int sel) {
   if (!m_moviesPanelCreated)
     return;
 
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  if (!pl || !pl->isXtream() || !pl->hasVod()) {
+    // Сюда попадаем только программно: возврат из видео через
+    // m_playbackSource -> SetSelection, либо вход до скрытия кнопки.
+    // На Channels НЕ уводим: пользователь только что запускал видео.
+    // Radio не трогаем: ToggleHeaderGroup(sel) в конце
+    // HandleActivePageChanged выставит кнопку по текущей вкладке.
+    // Флаг сбрасываем вручную: ResetMoviesState() его не трогает, а блок
+    // playlistChanged не выполнялся, если каталог упал на ТОМ ЖЕ
+    // плейлисте. Иначе после возврата каталога сработал бы stale-restore
+    // из persisted last_movies_* (данные прошлой сессии).
+    m_moviesRestorePending = false;
+    ResetMoviesState();
+    // Порядок важен: ResetMoviesState() ставит SetEmptyMessage(wxString())
+    // — наш текст строго ПОСЛЕ него.
+    if (m_moviesCards)
+      m_moviesCards->SetEmptyMessage(_U("No movies"));
+    return;
+  }
+
   if (m_moviesRestorePending) {
     RestoreMoviesContext();
     m_moviesRestorePending = false;
   }
-
-  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
-  if (!pl || !pl->isXtream() || !pl->hasVod())
-    return;
 
   if (!m_moviesCards || !m_moviesCards->GetMediaKey(0).empty()) {
     // playback был → VodInfo устарел (resume мог измениться).
@@ -839,14 +855,21 @@ void MainFrame::ResetMoviesState() {
 void MainFrame::UpdateMoviesTabVisibility() {
   Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
   const bool show = pl && pl->isXtream() && pl->hasVod();
-
+  // Видимость синхронизируем ВСЕГДА, в обе стороны: иначе плейлист,
+  // получивший VOD во время playback, оставил бы кнопку скрытой, а
+  // ленивая коррекция недостижима (скрытой кнопкой не попасть на вкладку).
   if (m_btnMovies) {
     m_btnMovies->Show(show);
     if (wxWindow *parent = m_btnMovies->GetParent())
       parent->Layout();
   }
-
   if (!show) {
+    // Активный playback: вкладку не переключаем, панель не сбрасываем —
+    // пользователя нельзя выкидывать с Video. Коррекция — при следующем
+    // заходе (HandleMoviesPageChanged) или на любом спокойном вызове.
+    // IsIdle() не годится: после первого Stop/Error навсегда false.
+    if (m_videoPanel && m_videoPanel->IsPlaybackActive())
+      return;
     if (m_btnMovies && m_btnMovies->GetValue()) {
       ToggleHeaderGroup(m_btnChannels);
       if (m_channelsPageIdx != wxNOT_FOUND)
@@ -1491,6 +1514,18 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
   if (!m_seriesPanel)
     return;
 
+  Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
+  if (!pl || !pl->isXtream() || !pl->hasSeries()) {
+    // Симметрично Movies: пустая панель, на Channels не уводим, radio не
+    // трогаем. SeriesPanel::Reset() даёт пустое состояние без сообщения
+    // (SetItems({}) + SetEmptyMessage(wxString())) — как при смене
+    // плейлиста на live-only. Флаг сбрасываем вручную: Reset() его не
+    // трогает, same-playlist путь не проходит через playlistChanged.
+    m_seriesRestorePending = false;
+    ResetSeriesState();
+    return;
+  }
+
   if (m_seriesRestorePending) {
     RestoreSeriesContext();
     m_seriesRestorePending = false;
@@ -1508,14 +1543,16 @@ void MainFrame::HandleSeriesPageChanged(int sel) {
 void MainFrame::UpdateSeriesTabVisibility() {
   Playlist *pl = GetPlaylistByIndex(m_loadedPlaylistIndex);
   const bool show = pl && pl->isXtream() && pl->hasSeries();
-
+  // Видимость — всегда (см. UpdateMoviesTabVisibility).
   if (m_btnSeries) {
     m_btnSeries->Show(show);
     if (wxWindow *parent = m_btnSeries->GetParent())
       parent->Layout();
   }
-
   if (!show) {
+    // Активный playback: switch/reset откладываем (см. UpdateMoviesTabVisibility).
+    if (m_videoPanel && m_videoPanel->IsPlaybackActive())
+      return;
     if (m_btnSeries && m_btnSeries->GetValue()) {
       ToggleHeaderGroup(m_btnChannels);
       if (m_channelsPageIdx != wxNOT_FOUND)

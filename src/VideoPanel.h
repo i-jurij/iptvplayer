@@ -139,7 +139,29 @@ public:
   bool IsRecording() const { return m_isRecording; }
 
   // --- Restore last playback ---
+  // IsIdle(): «за сессию ещё не было ни одного запуска» (restore-at-startup).
+  // НЕ использовать как «сейчас не играет».
   bool IsIdle() const { return m_tempState == TempPlayState::Idle; }
+  // Активный playback: загрузка/старт/воспроизведение/пауза. Guard для
+  // UI-синхронизации во время просмотра. Stop/Error навсегда оставляют
+  // Stopped/Error — возврата в Idle нет, поэтому IsIdle() после первого
+  // просмотра всегда false.
+  bool IsPlaybackActive() const {
+    switch (m_tempState) {
+    case TempPlayState::Requesting:
+    case TempPlayState::Loading:
+    case TempPlayState::FileLoaded:
+    case TempPlayState::Starting:
+    case TempPlayState::Playing:
+    case TempPlayState::Paused:
+      return true;
+    case TempPlayState::Idle:
+    case TempPlayState::Stopped:
+    case TempPlayState::Error:
+      return false;
+    }
+    return false;
+  }
   bool IsBackendReady() const {
     return m_playerController && m_playerController->GetBackend() != nullptr;
   }

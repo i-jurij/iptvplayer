@@ -216,9 +216,6 @@ SettingsDialog::SettingsDialog(MainFrame *parent, ConfigManager *cfg)
     xtreamSizer->Add(m_catalogModeSequentialRadio, 0,
                      wxRIGHT | wxBOTTOM, INNER_PAD);
 
-    // Динамическая метка статуса: шрифт -1 pt, цвет — из темы
-    // (зашитый *wxLIGHT_GREY снят). В m_notes не входит —
-    // текст меняется через SetLabel, Wrap не нужен.
     m_xtreamCacheSizeLabel = new wxStaticText(xtreamBox, wxID_ANY, "");
     {
       wxFont f = m_xtreamCacheSizeLabel->GetFont();
