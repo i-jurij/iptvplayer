@@ -51,6 +51,10 @@ std::string FormatLocalTime(time_t t, const wxString &format);
 // bytes < 0 → пустая строка.
 wxString FormatBytes(long long bytes);
 
+// Отображаемое имя медиа: name, если задано; для URL — последний сегмент
+// пути без query/fragment; иначе — имя файла.
+wxString MediaDisplayName(const wxString &path, const wxString &name);
+
 // ============================================================================
 // DPI / Responsive layout
 // ============================================================================

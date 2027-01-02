@@ -3,6 +3,7 @@
 #include "LogControl.h"
 #include "Utils.h"
 #include "Utils_FsPath.h"
+#include "Utils_UI.h"
 #include "VP_SvgIcon.h"
 #include "VideoPanel.h"
 
@@ -49,7 +50,7 @@ static wxString ExtinfName(const wxString &extinfLine, const wxString &url) {
     }
   }
   if (name.IsEmpty())
-    name = wxFileName(url).GetFullName(); // фолбек — хвост ссылки
+    name = MediaDisplayName(url, name); // фолбек — хвост ссылки
   return name;
 }
 
@@ -279,7 +280,7 @@ void VideoPanel::AddToTempPlaylist(const wxArrayString &files,
         m_tempPlaylistList->InsertItem(i, wxString::Format("%d", (int)i + 1));
     wxString nm = m_tempPlaylist[i].name;
     if (nm.IsEmpty())
-      nm = wxFileName(m_tempPlaylist[i].path).GetFullName();
+      nm = MediaDisplayName(m_tempPlaylist[i].path, m_tempPlaylist[i].name);
     m_tempPlaylistList->SetItem(idx, 1, nm);
   }
 
@@ -737,7 +738,7 @@ void VideoPanel::RefreshTempPlaylistWithoutSorting() {
         m_tempPlaylistList->InsertItem(i, wxString::Format("%d", (int)i + 1));
     wxString nm = m_tempPlaylist[i].name;
     if (nm.IsEmpty())
-      nm = wxFileName(m_tempPlaylist[i].path).GetFullName();
+      nm = MediaDisplayName(m_tempPlaylist[i].path, m_tempPlaylist[i].name);
     m_tempPlaylistList->SetItem(idx, 1, nm);
   }
 
@@ -922,7 +923,7 @@ void VideoPanel::TempPlaylistRename() {
   // Пустое имя допустимо: фолбек показываем сразу, а не после refresh.
   wxString disp = newName;
   if (disp.IsEmpty())
-    disp = wxFileName(m_tempPlaylist[sel].path).GetFullName();
+    disp = MediaDisplayName(m_tempPlaylist[sel].path, m_tempPlaylist[sel].name);
   m_tempPlaylistList->SetItem(sel, 1, disp);
 
   // Пишем в конфиг (в память). На диск уйдёт ближайшим saveSettings

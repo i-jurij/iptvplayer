@@ -2,6 +2,7 @@
 #include "LogControl.h"
 #include "MainFrame.h"
 #include "Utils.h"
+#include "Utils_UI.h"
 #include "VP_SvgIcon.h"
 #include "VideoPanel.h"
 
@@ -779,7 +780,7 @@ void VideoPanel::LoadAndPlayPlaylist(const wxString &path) {
     if (sel >= 0 && sel < (int)m_tempPlaylist.size()) {
       wxString nm = m_tempPlaylist[sel].name;
       if (nm.IsEmpty())
-        nm = wxFileName(m_tempPlaylist[sel].path).GetFullName();
+        nm = MediaDisplayName(m_tempPlaylist[sel].path, m_tempPlaylist[sel].name);
       m_currentName = NormalizeFileNameForDisk(
           std::string(nm.ToUTF8()), 128, Display);
     } else if (!isUrl) {

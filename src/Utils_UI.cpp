@@ -8,6 +8,7 @@
 #include <wx/statbox.h>
 #include <wx/thread.h>
 #include <wx/tokenzr.h>
+#include <wx/filename.h>
 
 #include <algorithm>
 #include <cmath>
@@ -148,6 +149,29 @@ wxString FormatBytes(long long bytes) {
     return wxString::Format("%.1f MB", mb);
   const double gb = mb / 1024.0;
   return wxString::Format("%.2f GB", gb);
+}
+
+// ============================================================================
+// Отображаемые имена
+// ============================================================================
+wxString MediaDisplayName(const wxString &path, const wxString &name) {
+  wxString n = name;
+  n.Trim(true).Trim(false);
+  if (!n.IsEmpty())
+    return n;
+
+  if (path.Find("://") != wxNOT_FOUND) {
+    // Хвост URL: режем query/fragment (токены уходят вместе с ним),
+    // берём последний сегмент пути.
+    wxString s = path.BeforeFirst('?').BeforeFirst('#');
+    while (s.EndsWith("/"))
+      s.RemoveLast();
+    const int slash = s.rfind('/');
+    return (slash == wxNOT_FOUND) ? s : s.Mid(slash + 1);
+  }
+
+  wxFileName fn(path);
+  return fn.GetFullName();
 }
 
 // ============================================================================
