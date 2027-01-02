@@ -7,6 +7,7 @@
 #include "VideoPanel.h"
 
 #include <algorithm>   // std::shuffle/sort/greater/binary_search/lower_bound
+#include <map>         // фильтрация OriginalOrder по путям (правка 5)
 #include <random>
 #include <utility>     // std::move, std::swap
 #include <wx/dir.h>
@@ -152,6 +153,39 @@ void VideoPanel::LoadTempPlaylistFromConfig() {
     m_tempCurrentIndex = idx;
   }
 
+  // Состояние shuffle после перезапуска: флаг и исходный порядок.
+  m_shuffleActive = cfg->getInt("temp_playlist_shuffled", 0) != 0;
+  m_tempPlaylistOriginalOrder.clear();
+  const std::string origRaw = cfg->getSetting("temp_playlist_original", "");
+  if (m_shuffleActive && origRaw.rfind("v2|", 0) == 0) {
+    std::stringstream ss(origRaw);
+    std::string item;
+    bool first = true;
+    while (std::getline(ss, item, '|')) {
+      if (first) {
+        first = false;
+        continue;
+      } // маркер "v2"
+      std::string p = TempDecField(item);
+      if (p.empty())
+        continue;
+      TempEntry e;
+      e.path = wxString::FromUTF8(p);
+      e.name = wxString();
+      m_tempPlaylistOriginalOrder.push_back(std::move(e));
+    }
+  }
+
+  // Синхронизация UI кнопки shuffle после перезапуска.
+  if (m_btnShuffle) {
+    if (m_shuffleActive) {
+      m_btnShuffle->SetBackgroundColour(wxColour(80, 120, 255));
+    } else {
+      m_btnShuffle->SetBackgroundColour(wxNullColour);
+    }
+    m_btnShuffle->Refresh();
+  }
+
   if (!m_tempPlaylist.empty()) {
     ShowTempPlaylist();
   }
@@ -175,6 +209,8 @@ void VideoPanel::SaveTempPlaylistToConfig() {
   if (m_tempPlaylist.empty()) {
     cfg->removeSetting("temp_playlist");
     cfg->removeSetting("temp_playlist_index");
+    cfg->removeSetting("temp_playlist_shuffled");
+    cfg->removeSetting("temp_playlist_original");
     return;
   }
 
@@ -195,6 +231,8 @@ void VideoPanel::SaveTempPlaylistToConfig() {
              (unsigned long)joined.size());
     cfg->removeSetting("temp_playlist");
     cfg->removeSetting("temp_playlist_index");
+    cfg->removeSetting("temp_playlist_shuffled");
+    cfg->removeSetting("temp_playlist_original");
     return;
   }
 
@@ -202,6 +240,25 @@ void VideoPanel::SaveTempPlaylistToConfig() {
   // resume, штатный выход: ~VideoPanel -> Save -> ~ConfigManager -> save).
   cfg->setSetting("temp_playlist", joined);
   cfg->setInt("temp_playlist_index", m_tempCurrentIndex);
+
+  // Состояние shuffle переживает перезапуск: флаг + исходный порядок.
+  cfg->setInt("temp_playlist_shuffled", m_shuffleActive ? 1 : 0);
+  if (m_shuffleActive && !m_tempPlaylistOriginalOrder.empty()) {
+    std::string orig = "v2";
+    for (const auto &e : m_tempPlaylistOriginalOrder) {
+      orig += '|';
+      orig += TempEncField(std::string(e.path.ToUTF8().data()));
+    }
+    if (orig.size() > 4u * 1024u * 1024u) {
+      // Слишком велик: после рестарта порядок не восстановить — играем
+      // сохранённый перемешанный (у фильтрации гард на пустой OriginalOrder).
+      cfg->removeSetting("temp_playlist_original");
+    } else {
+      cfg->setSetting("temp_playlist_original", orig);
+    }
+  } else {
+    cfg->removeSetting("temp_playlist_original");
+  }
 }
 
 void VideoPanel::AddToTempPlaylist(const wxArrayString &files,
@@ -615,7 +672,18 @@ void VideoPanel::TempPlaylistMoveUp() {
 
   std::swap(m_tempPlaylist[sel], m_tempPlaylist[sel - 1]);
 
-  // обновляем отображение
+  // Пересчёт по позициям (не по путям): при дубликатах find-path
+  // неоднозначен. Элемент sel переехал на sel-1; элемент sel-1 -> sel.
+  auto remap = [sel](int &idx) {
+    if (idx == (int)sel)
+      idx = (int)(sel - 1);
+    else if (idx == (int)(sel - 1))
+      idx = (int)sel;
+  };
+  remap(m_tempCurrentIndex);
+  if (m_pendingTempPlay)
+    remap(m_pendingTempIndex);
+
   RefreshTempPlaylistWithoutSorting();
 
   m_tempPlaylistList->SetItemState(sel - 1, wxLIST_STATE_SELECTED,
@@ -630,6 +698,16 @@ void VideoPanel::TempPlaylistMoveDown() {
     return;
 
   std::swap(m_tempPlaylist[sel], m_tempPlaylist[sel + 1]);
+
+  auto remap = [sel](int &idx) {
+    if (idx == (int)sel)
+      idx = (int)(sel + 1);
+    else if (idx == (int)(sel + 1))
+      idx = (int)sel;
+  };
+  remap(m_tempCurrentIndex);
+  if (m_pendingTempPlay)
+    remap(m_pendingTempIndex);
 
   RefreshTempPlaylistWithoutSorting();
 
@@ -655,11 +733,17 @@ void VideoPanel::RefreshTempPlaylistWithoutSorting() {
   m_tempPlaylistList->SetColumnWidth(0, FromDIP(40));
 
   // Восстановить выделение и фокус
-  if (m_tempCurrentIndex >= 0 &&
-      m_tempCurrentIndex < (int)m_tempPlaylist.size()) {
-    m_tempPlaylistList->SetItemState(m_tempCurrentIndex, wxLIST_STATE_SELECTED,
+  // Во время Loading m_tempCurrentIndex сброшен в -1 (StartTempPlayAsync),
+  // но m_pendingTempIndex хранит актуальную позицию — без этого Move/Shuffle
+  // во время загрузки сбрасывали бы выделение в 0.
+  int target = m_tempCurrentIndex;
+  if (target < 0 && m_pendingTempPlay && m_pendingTempIndex >= 0)
+    target = m_pendingTempIndex;
+
+  if (target >= 0 && target < (int)m_tempPlaylist.size()) {
+    m_tempPlaylistList->SetItemState(target, wxLIST_STATE_SELECTED,
                                      wxLIST_STATE_SELECTED);
-    m_tempPlaylistList->EnsureVisible(m_tempCurrentIndex);
+    m_tempPlaylistList->EnsureVisible(target);
   } else if (!m_tempPlaylist.empty()) {
     m_tempCurrentIndex = 0;
     m_tempPlaylistList->SetItemState(0, wxLIST_STATE_SELECTED,
@@ -870,6 +954,48 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
   if (m_tempPlaylist.size() < 2)
     return;
 
+  // Запоминаем пути текущего и pending — пересчёт после shuffle/фильтра.
+  wxString currentPath;
+  if (m_tempCurrentIndex >= 0 &&
+      m_tempCurrentIndex < (int)m_tempPlaylist.size())
+    currentPath = m_tempPlaylist[m_tempCurrentIndex].path;
+  wxString pendingPath;
+  if (m_pendingTempPlay && m_pendingTempIndex >= 0 &&
+      m_pendingTempIndex < (int)m_tempPlaylist.size())
+    pendingPath = m_tempPlaylist[m_pendingTempIndex].path;
+
+  if (enable) {
+    m_tempPlaylistOriginalOrder = m_tempPlaylist;
+
+    static std::random_device rd;
+    static std::mt19937 g(rd());
+    std::shuffle(m_tempPlaylist.begin(), m_tempPlaylist.end(), g);
+
+    m_shuffleActive = true;
+  } else {
+    if (!m_tempPlaylistOriginalOrder.empty()) {
+      // Удалённые через Remove не воскресают: оставляем в OriginalOrder
+      // только пути, ещё присутствующие в текущем; дубликаты — в
+      // количестве вхождений в текущем.
+      std::map<wxString, int> curCounts;
+      for (const auto &e : m_tempPlaylist)
+        curCounts[e.path]++;
+      std::vector<TempEntry> filtered;
+      filtered.reserve(m_tempPlaylistOriginalOrder.size());
+      for (const auto &e : m_tempPlaylistOriginalOrder) {
+        auto it = curCounts.find(e.path);
+        if (it != curCounts.end() && it->second > 0) {
+          filtered.push_back(e);
+          it->second--;
+        }
+      }
+      m_tempPlaylist = filtered;
+    }
+    m_shuffleActive = false;
+  }
+
+  // Пересчёт индексов по пути (для shuffle это единственный якорь —
+  // элементы перемешаны произвольно).
   auto findPathIndex = [this](const wxString &p) -> int {
     for (size_t i = 0; i < m_tempPlaylist.size(); ++i)
       if (m_tempPlaylist[i].path == p)
@@ -877,49 +1003,19 @@ void VideoPanel::ToggleShuffleTempPlaylist(bool enable) {
     return -1;
   };
 
-  if (enable) {
-    // сохраняем оригинальный порядок
-    m_tempPlaylistOriginalOrder = m_tempPlaylist;
-    // сохраняем путь текущего файла перед shuffle
-    wxString currentPath;
-    if (m_tempCurrentIndex >= 0 &&
-        m_tempCurrentIndex < (int)m_tempPlaylist.size())
-      currentPath = m_tempPlaylist[m_tempCurrentIndex].path;
-
-    // современный shuffle
-    static std::random_device rd;
-    static std::mt19937 g(rd());
-    std::shuffle(m_tempPlaylist.begin(), m_tempPlaylist.end(), g);
-
-    m_shuffleActive = true;
-    // восстанавливаем текущий индекс после shuffle
-    if (!currentPath.IsEmpty()) {
-      int newIndex = findPathIndex(currentPath);
-      if (newIndex >= 0)
-        m_tempCurrentIndex = newIndex;
-    }
-  } else {
-    // сохраняем путь текущего трека до восстановления порядка
-    wxString currentPath;
-    if (m_tempCurrentIndex >= 0 &&
-        m_tempCurrentIndex < (int)m_tempPlaylist.size())
-      currentPath = m_tempPlaylist[m_tempCurrentIndex].path;
-
-    if (!m_tempPlaylistOriginalOrder.empty())
-      m_tempPlaylist = m_tempPlaylistOriginalOrder;
-
-    m_shuffleActive = false;
-
-    if (!currentPath.IsEmpty()) {
-      int newIndex = findPathIndex(currentPath);
-      if (newIndex >= 0)
-        m_tempCurrentIndex = newIndex;
-    }
+  if (!currentPath.IsEmpty()) {
+    int newIndex = findPathIndex(currentPath);
+    if (newIndex >= 0)
+      m_tempCurrentIndex = newIndex;
+  }
+  if (!pendingPath.IsEmpty()) {
+    int newIndex = findPathIndex(pendingPath);
+    if (newIndex >= 0)
+      m_pendingTempIndex = newIndex;
   }
 
   RefreshTempPlaylistWithoutSorting();
 
-  // выделяем текущий трек, если он есть
   if (m_tempCurrentIndex >= 0 &&
       m_tempCurrentIndex < (int)m_tempPlaylist.size()) {
     m_tempPlaylistList->SetItemState(m_tempCurrentIndex, wxLIST_STATE_SELECTED,
