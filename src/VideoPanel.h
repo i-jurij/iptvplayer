@@ -411,6 +411,10 @@ private:
   void OpenCatalog();
   void OpenUrl();
   void LoadAndPlayPlaylist(const wxString &path);
+  // Одиночное открытие = temp-плейлист из одного элемента (как в mpv:
+  // внеочередного воспроизведения нет). Панель при size == 1 не показывается.
+  void PlaySingleAsTempList(const wxString &path, bool isUrl,
+                            const char *source);
   // Ядро: запускает уже распарсенный плейлист. Общий путь для
   // LoadAndPlayPlaylist и OpenFile — без двойного парсинга.
   void PlayLoadedPlaylist(const wxArrayString &list,

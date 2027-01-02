@@ -152,16 +152,12 @@ VideoPanel::VideoPanel(wxWindow *parent) : wxPanel(parent, wxID_ANY) {
   });
 
   m_btnShuffle->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-    m_shuffleActive = !m_shuffleActive;
-    ToggleShuffleTempPlaylist(m_shuffleActive);
-
-    if (m_shuffleActive) {
-      m_btnShuffle->SetBackgroundColour(wxColour(80, 120, 255)); // подсветка
-    } else {
-      m_btnShuffle->SetBackgroundColour(wxNullColour); // стандартный фон
+    ToggleShuffleTempPlaylist(!m_shuffleActive);
+    if (m_btnShuffle) {
+      m_btnShuffle->SetBackgroundColour(
+          m_shuffleActive ? wxColour(80, 120, 255) : wxNullColour);
+      m_btnShuffle->Refresh();
     }
-
-    m_btnShuffle->Refresh();
   });
 
   m_btnClear->Bind(wxEVT_BUTTON,

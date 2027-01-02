@@ -186,7 +186,7 @@ void VideoPanel::LoadTempPlaylistFromConfig() {
     m_btnShuffle->Refresh();
   }
 
-  if (!m_tempPlaylist.empty()) {
+  if (m_tempPlaylist.size() > 1) {
     ShowTempPlaylist();
   }
   // восстанавливаем выделение после загрузки

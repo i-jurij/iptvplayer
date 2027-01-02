@@ -671,6 +671,25 @@ void VideoPanel::Stop() {
     StartTempPlayAsync(item, -1, false, "open_recent_file");
   }
 
+  void VideoPanel::PlaySingleAsTempList(const wxString &path, bool isUrl,
+                                        const char *source) {
+  // Гасит сессию и прячет панель; Save внутри уберёт старый плейлист
+  // из конфига до того, как хелпер запишет новый.
+  ClearTempPlaylist();
+
+  wxArrayString files;
+  files.Add(path);
+  AddToTempPlaylist(files);
+  SaveTempPlaylistToConfig();
+
+  m_pendingTempPlay = true;
+  m_pendingTempIndex = 0;
+  m_tempState = TempPlayState::Loading;
+  UpdateUiButtons();
+
+  StartTempPlayAsync(path, 0, isUrl, source);
+}
+
   void VideoPanel::LoadAndPlayPlaylist(const wxString &path) {
     wxArrayString list;
     wxArrayString names;
@@ -686,7 +705,8 @@ void VideoPanel::Stop() {
 
     ClearTempPlaylist();
     AddToTempPlaylist(list, names);
-    ShowTempPlaylist();
+    if (list.size() > 1)
+      ShowTempPlaylist();
 
     // выделяем первый
     m_tempPlaylistList->SetItemState(0, wxLIST_STATE_SELECTED,
