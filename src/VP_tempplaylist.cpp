@@ -289,7 +289,10 @@ void VideoPanel::AddToTempPlaylist(const wxArrayString &files,
 }
 
 bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out,
-                                  wxArrayString *outNames) {
+                                  wxArrayString *outNames, bool *outEmpty) {
+  if (outEmpty)
+    *outEmpty = false;
+
   std::ifstream f(ToFsPath(std::string(path.ToUTF8())), std::ios::binary);
   if (!f.is_open())
     return false;
@@ -313,6 +316,7 @@ bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out,
   wxFileName base(path);
   wxString baseDir = base.GetPath();
 
+  bool sawContent = false; // есть строки, не являющиеся пустыми и комментариями
   wxString lastExtinf; // строка #EXTINF текущего элемента
 
   while (std::getline(f, line)) {
@@ -330,6 +334,10 @@ bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out,
       continue;
     }
 
+    // Строка-кандидат: не пустая и не комментарий. Даже если FromUTF8
+    // вернёт пусто (не-UTF8) — файл не пустой: это фолбек, а не «пусто».
+    sawContent = true;
+    
     wxString w = wxString::FromUTF8(line);
     if (w.empty())
       continue;
@@ -355,7 +363,12 @@ bool VideoPanel::LoadPlaylistFile(const wxString &path, wxArrayString &out,
     lastExtinf.clear();
   }
 
-  return !out.IsEmpty();
+  if (out.IsEmpty()) {
+    if (outEmpty)
+      *outEmpty = !sawContent; // файл открылся, содержательных строк нет
+    return false;
+  }
+  return true;
 }
 
 void VideoPanel::PlayNextTempItem() {

@@ -13,11 +13,10 @@
 #include <wx/filename.h>
 #include <wx/notebook.h>
 #include <wx/textdlg.h>
-
 #include <wx/spinctrl.h>
 
 #include <cassert>
-
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -140,28 +139,23 @@ void VideoPanel::OpenFile() {
   if (isPlaylist) {
     wxArrayString list;
     wxArrayString names;
-    if (LoadPlaylistFile(path, list, &names) && !list.IsEmpty()) {
+    bool empty = false;
+    if (LoadPlaylistFile(path, list, &names, &empty)) {
       PlayLoadedPlaylist(list, names);
       return;
     }
-    // Парсер не справился (пустой/битый/не-UTF8) — фолбек как раньше:
+    if (empty) {
+      wxMessageBox(_U("Playlist is empty: ") + fn.GetFullName(),
+                   _U("Open file"), wxOK | wxICON_WARNING, this);
+      return;
+    }
+    // Парсер не справился (битый/не-UTF8) — фолбек как раньше:
     // играем файл напрямую, mpv сам распознаёт плейлисты.
   }
 
-  // === Обычный файл ===
-  ClearTempPlaylist();
-
+  // === Обычный файл (в т.ч. плейлист, не распарсившийся выше) ===
   AddToRecent(path);
-  m_currentName = NormalizeFileNameForDisk(
-    std::string(fn.GetFullName().ToUTF8()), 128, Display);
-
-  m_isTempPlaylistPlaying = false;
-  m_tempCurrentIndex = -1;
-
-  m_tempState = TempPlayState::Loading;
-  UpdateUiButtons();
-
-  StartTempPlayAsync(path, -1, false, "open_file");
+  PlaySingleAsTempList(path, false, "open_file");
 }
 
 void VideoPanel::OpenCatalog() {
@@ -194,8 +188,6 @@ void VideoPanel::OpenCatalog() {
 }
 
 void VideoPanel::OpenUrl() {
-  ClearTempPlaylist();
-
   wxTextEntryDialog dlg(this, _U("Enter URL:"), _U("Open URL"));
   if (dlg.ShowModal() != wxID_OK)
     return;
@@ -210,18 +202,12 @@ void VideoPanel::OpenUrl() {
 
   AddToRecent(url);
 
-  // Проверяем: URL может быть плейлистом
-  bool isPlaylist = IsPlaylist(url);
-  if (isPlaylist) {
+  if (IsPlaylist(url)) {
     LoadAndPlayPlaylist(url);
     return;
   }
 
-  m_tempState = TempPlayState::Loading;
-  UpdateUiButtons();
-
-  // Используем StartTempPlayAsync с isUrl = true
-  StartTempPlayAsync(url, -1, true, "open_url");
+  PlaySingleAsTempList(url, true, "open_url");
 }
 
 void VideoPanel::PlayChannel(const Channel &ch, const std::string &userAgent,
@@ -631,44 +617,21 @@ void VideoPanel::Stop() {
 
     wxString item = m_recentFiles[index];
 
-    bool isUrl = item.StartsWith("http://") || item.StartsWith("https://") ||
-                 item.StartsWith("rtsp://");
-
-    bool isPlaylist = IsPlaylist(item);
-
-    // --- Плейлист ---
-    if (isPlaylist) {
+    // --- Плейлист (файл или URL) ---
+    if (IsPlaylist(item)) {
       LoadAndPlayPlaylist(item);
       return;
     }
 
     // --- URL ---
-    if (isUrl) {
-      bool isPlaylistUrl = IsPlaylist(item);
-      if (isPlaylistUrl) {
-        LoadAndPlayPlaylist(item);
-        return;
-      }
-
-      // обычный URL
-      ClearTempPlaylist();
-
-      m_tempState = TempPlayState::Loading;
-      UpdateUiButtons();
-
-      // isUrl = true для URL
-      StartTempPlayAsync(item, -1, true, "open_recent_url");
-
+    if (item.StartsWith("http://") || item.StartsWith("https://") ||
+        item.StartsWith("rtsp://")) {
+      PlaySingleAsTempList(item, true, "open_recent_url");
       return;
     }
 
     // --- Обычный файл ---
-    ClearTempPlaylist();
-
-    m_tempState = TempPlayState::Loading;
-    UpdateUiButtons();
-
-    StartTempPlayAsync(item, -1, false, "open_recent_file");
+    PlaySingleAsTempList(item, false, "open_recent_file");
   }
 
   void VideoPanel::PlaySingleAsTempList(const wxString &path, bool isUrl,
@@ -690,13 +653,21 @@ void VideoPanel::Stop() {
   StartTempPlayAsync(path, 0, isUrl, source);
 }
 
-  void VideoPanel::LoadAndPlayPlaylist(const wxString &path) {
-    wxArrayString list;
-    wxArrayString names;
-    if (!LoadPlaylistFile(path, list, &names) || list.IsEmpty())
-      return;
-    PlayLoadedPlaylist(list, names);
+void VideoPanel::LoadAndPlayPlaylist(const wxString &path) {
+  wxArrayString list;
+  wxArrayString names;
+  bool empty = false;
+  if (!LoadPlaylistFile(path, list, &names, &empty))
+    return; // не открылся / парсер не взял — как раньше, тихо
+
+  if (empty) {
+    wxMessageBox(_U("Playlist is empty: ") + path, _U("Open playlist"),
+                 wxOK | wxICON_WARNING, this);
+    return;
   }
+
+  PlayLoadedPlaylist(list, names);
+}
 
   void VideoPanel::PlayLoadedPlaylist(const wxArrayString &list,
                                       const wxArrayString &names) {
@@ -887,8 +858,6 @@ void VideoPanel::Stop() {
     UpdateUiButtons();
   }
 
-#include <map>
-
   void VideoPanel::CollectVideoFiles(const wxArrayString &paths,
                                      wxArrayString &outFiles, int depth) {
     if (depth > 10) {
@@ -970,18 +939,9 @@ void VideoPanel::Stop() {
 
     // --- Обработка собранных файлов (без изменений) ---
     if (videoFiles.size() == 1) {
-      wxString first = videoFiles[0];
-      ClearTempPlaylist();
-      wxFileName fn(first);
-      m_currentName = NormalizeFileNameForDisk(
-          std::string(fn.GetFullName().ToUTF8()), 128, Display);
-      if (m_tempPlaylistPanel)
-        m_tempPlaylistPanel->Hide();
-      m_pendingTempPlay = true;
-      m_pendingTempIndex = -1;
-      m_tempState = TempPlayState::Loading;
-      UpdateUiButtons();
-      StartTempPlayAsync(first, -1, false, "dropped");
+      // Одиночный дроп = плейлист из одного элемента; панель скрыта
+      // (ClearTempPlaylist внутри хелпера).
+      PlaySingleAsTempList(videoFiles[0], false, "dropped");
     } else {
       AddToTempPlaylist(videoFiles);
       ShowTempPlaylist();

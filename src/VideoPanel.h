@@ -431,7 +431,9 @@ private:
   void LoadTempPlaylistFromConfig();
   void SaveTempPlaylistToConfig();
   bool LoadPlaylistFile(const wxString &path, wxArrayString &out,
-                        wxArrayString *outNames = nullptr);
+                        wxArrayString *outNames = nullptr,
+                        bool *outEmpty = nullptr);
+
   void PlayNextTempItem();
   void OnTempPlaylistListActivate(wxListEvent &evt);
   void TempPlaylistPlay();
