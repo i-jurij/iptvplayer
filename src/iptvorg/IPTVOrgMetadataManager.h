@@ -30,8 +30,7 @@ public:
   explicit IPTVOrgMetadataManager(PlaylistManager *playlistMgr);
   ~IPTVOrgMetadataManager() = default;
 
-  // cancel: optional; checked inside curl progress callback. Default arg
-  // preserves existing 1-2 argument call sites (GetDisplayName in older code).
+  // cancel: optional; checked inside curl progress callback. 
   bool FetchCountries(std::vector<Country> &out,
                       std::string *errorText = nullptr,
                       std::atomic<bool> *cancel = nullptr);
